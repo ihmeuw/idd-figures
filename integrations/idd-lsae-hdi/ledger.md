@@ -127,15 +127,58 @@ for (2026-07-22) is not built; when it is, it becomes a placement strategy of th
 ## 5. Layout
 
 Their `lib/figures/layouts/grids.py` (`facets`, `scatter_matrix`, `stacked`, `titled`,
-`inch_margins`, `colorbar_column`). Its stated gaps in our `facet_grid` are accurate: facet
-values are sorted, sharing is all panels or none, and there is no legend, color-bar or title
-cell. Disposition and status: see section 9.
+`inch_margins`, `colorbar_column`). Its stated gaps in our `facet_grid` were accurate: facet
+values were sorted, sharing was all panels or none, and there was no legend, color-bar or
+title cell. All in `lib/layouts/grids.py` now:
+
+| Theirs | Here | Differences to carry over |
+|---|---|---|
+| `facets` | `facet_grid` with `row_order` / `col_order`, `sharex` / `sharey` = `"row"` or `"col"`, `tick_labels="outer"`, `xlabel` / `ylabel` (outer panels only), `panel=(w, h)` inches, `margins_in`, and the bands `title`, `legend`, `colorbar` with `title_h`, `legend_h`, `colorbar_w`, `panel_title_h` | the default order is sorted, so pass the order; `titles=True` for the joined values (None is no titles); panels are named `"{i}_{j}"`, not `"panel:{i}_{j}"`; `legend_handles=` is `legend=`; `mappable=` + `colorbar_label=` is `colorbar=colorbar(mappable, label=...)`; hidden inner tick labels are opt-in (`tick_labels="outer"`) |
+| `facets` with neither `col` nor `row` (one panel under a legend row) | `banded_grid(paint(...), body_size=..., legend=...)` | |
+| `facets(legend_handles="panels")` | not offered: no call in their `src` uses it; handles are built with `style.legend_handles` | |
+| `scatter_matrix` | `pair_grid` | the scatters of a row share y here (theirs hid the inner tick labels of axes that were not linked) |
+| `titled` | `banded_grid(body, body_size=..., title=...)` | takes the body's size, not the figure's |
+| `stacked` | `inch_grid(heights, widths, cells)` | rows and columns in inches; an empty band is a row with no cell |
+| `inch_margins` | `margins_in=` on `inch_grid`, `banded_grid`, `facet_grid`, `pair_grid` | |
+| `colorbar_column` | `banded_grid(colorbar=...)`, or `inset(colorbar(...), left=..., right=..., bottom=..., top=...)` in a cell of their own grid | |
+
+`grid_span(n, size, space)` gives the inches a nested grid needs for `n` panels of a size.
+Legend and color-bar cells are drawn after every painter of the tree, so a bar built on a
+norm that a painter scales (a hexbin's counts) is right whatever the order of the cells.
+
+What is not carried over is the measuring (section 7): `_fit_to_content`, `_legend_rows`
+and `_clear_title` grow the figure by what was drawn. Here every band has a declared size:
+`legend_h` for a legend of several lines, `panel_title_h` (or `headroom`) for what panels
+draw above their Axes, `margins_in` for tick labels turned on their side.
 
 ## 6. Plotly
 
-`lib/figures/aid_explorer.py`: `plot_aid_explorer` (a plotly Figure from a long frame, one
-faint path per unit, one highlight trace filled on hover) and `write_aid_explorer` (one HTML
-page with the hover script). In scope by Bobby's ruling. Disposition and status: section 9.
+Their `lib/figures/aid_explorer.py` (178 lines, read in full; called by
+`scicomm/artifacts/aid_explorer/build.py`): a plotly Figure of one faint path per unit with
+one highlight trace that a script fills on hover, and a writer for the HTML page. In scope
+by Bobby's ruling. Here it is `lib/interactive/trajectory.py`, behind the optional
+`interactive` extra (`plotly>=6`; imported inside the function). It is not a painter: there
+is no Axes, so the function builds the Figure and returns it. Like a painter it writes
+nothing.
+
+| Theirs | Here | Differences to carry over |
+|---|---|---|
+| `plot_aid_explorer(frame, x=, y=, unit_col=, label_col=, year_col=, hover=, x_name=, y_name=, xlabel=, ylabel=, color=, highlight=, size=, title=)` | `trajectory_explorer(df, x=, y=, order=, group=, labels=, hover=, x_name=, y_name=, order_name=, fmt=, decimals=, color=, highlight=, lw=, marker_size=, alpha=, highlight_lw=, highlight_marker_size=, xlabel=, ylabel=, title=, size=, template=)` | no default names a quantity: `x`, `y`, `order` and `group` are required, and axis titles, tooltip names and hover columns appear only when passed. A path's name comes from `labels` (a dict from group to name, as in `trajectory_panel`), not from a name column. Nothing is rounded unless `decimals` says so (theirs rounded x to 4 places, y to 5 and the hover columns to 3). `fmt` is the tooltip's number format (theirs: `.3f`, the default here) |
+| `hover_template` | private (`_hover_template`); the tooltip is set by `x_name`, `y_name`, `order_name`, `hover` and `fmt` | the same four lines as theirs |
+| `POST_SCRIPT` | `HOVER_SCRIPT` | the same mechanism: the last trace is the highlight, filled from the hovered trace's own x and y, emptied on leaving |
+| `GREY`, `HIGHLIGHT` | the defaults of `color` and `highlight` | |
+| `HOVER_COLUMNS` | none: `hover` has no default | their three columns are theirs to pass |
+| `write_aid_explorer(fig, path, embed_js=)` | not built | stays theirs for now, with `post_script=HOVER_SCRIPT`. What a page writer here takes waits for Bobby: the plan he approved said its interface depends on what the artifact-based work needs of it |
+
+Verified here: the unit tests at plotly 7.2.0 (the lock) and at 6.0.0 (the floor), and the
+script in headless Chromium at both versions. A mouse move over a path fills the highlight
+trace with that path's points, leaving empties it, and the same page exported without the
+script highlights nothing. A page with plotly.js embedded is 4.9 MB.
+
+Their module docstring gives reasons for three choices: restyling every trace on hover made
+the page unusable, `scattergl` shows nothing without WebGL, and rounding keeps the payload
+small. None of the three was tested here. One highlight trace and `go.Scatter` are kept
+because they are what their working page does; rounding is `decimals`, off by default.
 
 ## 7. They change
 
@@ -171,8 +214,8 @@ page with the hover script). In scope by Bobby's ruling. Disposition and status:
 |---|---|---|
 | A | sections 1, 3 and 4; `beeswarm_panel` from section 2; the negative-share triangle | built and tested: 4893522 (helpers, annotation painters, `layers_panel`), b5164b6 (painter options), 3e751fc (maps), 65155ef (beeswarm) |
 | B | the other painters of section 2; `interval_bars(capsize=)`; `per_series` | built and tested: a40ed81 (`per_series`, caps, type fixes), d55330a (`bars_panel`), ba03fbb (histogram, areas, pies, heatmap, hexbin), 5f5271d (ternary arrows) |
-| C | section 5 | not built |
-| D | section 6 | not built |
+| C | section 5 | built and tested: db85151. The 19 layout figures of `lib/examples.py` and `lib/guides.py` render pixel for pixel as before |
+| D | section 6 | built and tested: f520361 (`trajectory_explorer`, `HOVER_SCRIPT`, the `interactive` extra). The page writer is not built: its interface is Bobby's to settle |
 
 Nothing in idd-lsae-hdi has been changed or run from here. Their figures have not been
 redrawn on these painters; that is the work order's job (`handoff_round2.md`).
