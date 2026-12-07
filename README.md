@@ -29,7 +29,7 @@ idd-figures --display-name "idd-figures (.venv)"`.
 
 Core installs only numpy/pandas/matplotlib. Heavy dependencies are opt-in extras:
 `maps` (cartopy, geopandas, shapely), `ternary` (mpltern), `thumbnails` (pillow),
-`config` (pyyaml), or `all`.
+`config` (pyyaml), `interactive` (plotly), or `all`.
 
 ```bash
 pip install "idd-figures[maps] @ git+https://github.com/ihmeuw/idd-figures.git"

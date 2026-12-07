@@ -18,7 +18,7 @@ dependencies = [
 
 [project.optional-dependencies]
 # Heavy deps are confined to specific submodules (painters/maps, layouts/maps,
-# composition, io, paths) — consumers opt in to what they use.
+# composition, io, paths, interactive) — consumers opt in to what they use.
 maps = [
     "cartopy>=0.25",
     "geopandas>=1.1",
@@ -27,7 +27,8 @@ maps = [
 ternary = ["mpltern>=1.0"]
 thumbnails = ["pillow>=11"]
 config = ["pyyaml>=6"]
-all = ["idd-figures[maps,ternary,thumbnails,config]"]
+interactive = ["plotly>=6"]
+all = ["idd-figures[maps,ternary,thumbnails,config,interactive]"]
 
 [dependency-groups]
 dev = [
