@@ -168,3 +168,129 @@ def test_disputed_clips_and_draws():
     disputed_boundary_painter(ax, gdf, extent=[0, 3, 0, 2])
     assert len(ax.collections) >= 1
     plt.close(fig)
+
+
+def _synthetic_with_a_missing_value():
+    import numpy as np
+
+    from idd_figures.lib.geo_fixture import make_synthetic_continents
+
+    gdf = make_synthetic_continents()
+    gdf.loc[0, "value"] = np.nan
+    return gdf
+
+
+def test_choropleth_missing_color_alone_is_a_flat_fill():
+    from matplotlib.colors import to_rgba
+
+    cmap, norm, _ = binned_colormap(_BINS)
+    fig, ax = _geoax()
+    choropleth_painter(
+        ax,
+        _synthetic_with_a_missing_value(),
+        value_col="value",
+        cmap=cmap,
+        norm=norm,
+        missing_color="lightgrey",
+    )
+    data, missing = ax.collections
+    assert len(data.get_paths()) == 5
+    assert tuple(missing.get_facecolor()[0]) == to_rgba("lightgrey")
+    assert missing.get_hatch() is None
+    plt.close(fig)
+
+
+def test_choropleth_missing_hatch_outline_and_default_hatch_colour():
+    from matplotlib.colors import to_rgba
+
+    cmap, norm, _ = binned_colormap(_BINS)
+    gdf = _synthetic_with_a_missing_value()
+    fig, ax = _geoax()
+    choropleth_painter(
+        ax,
+        gdf,
+        value_col="value",
+        cmap=cmap,
+        norm=norm,
+        missing_color="lightgrey",
+        missing_hatch="///",
+        missing_linewidth=0.3,
+    )
+    missing = ax.collections[-1]
+    assert missing.get_hatch() == "///"
+    assert tuple(missing.get_facecolor()[0]) == to_rgba("lightgrey")
+    assert tuple(missing.get_edgecolor()[0]) == to_rgba("0.3")  # the hatch's default colour
+    assert missing.get_linewidth()[0] == 0.3
+    plt.close(fig)
+
+    # a hatch with no fill: the face stays transparent so the backdrop shows under it
+    fig, ax = _geoax()
+    choropleth_painter(
+        ax,
+        gdf,
+        value_col="value",
+        cmap=cmap,
+        norm=norm,
+        missing_hatch="xx",
+        missing_edgecolor="red",
+    )
+    missing = ax.collections[-1]
+    assert len(missing.get_facecolor()) == 0
+    assert tuple(missing.get_edgecolor()[0]) == to_rgba("red")
+    plt.close(fig)
+
+
+def test_choropleth_without_missing_options_draws_no_missing_layer():
+    cmap, norm, _ = binned_colormap(_BINS)
+    fig, ax = _geoax()
+    choropleth_painter(
+        ax, _synthetic_with_a_missing_value(), value_col="value", cmap=cmap, norm=norm
+    )
+    assert len(ax.collections) == 1
+    plt.close(fig)
+
+
+def test_map_cell_missing_style_reaches_the_choropleth_and_wins_over_missing_color():
+    from matplotlib.colors import to_rgba
+
+    from idd_figures.lib.geo_fixture import SYNTHETIC_EXTENT
+    from idd_figures.lib.painters.maps import map_cell_painter
+
+    cmap, norm, _ = binned_colormap(_BINS)
+    fig, ax = _geoax()
+    map_cell_painter(
+        ax,
+        extent=SYNTHETIC_EXTENT,
+        gdf=_synthetic_with_a_missing_value(),
+        value_col="value",
+        cmap=cmap,
+        norm=norm,
+        ocean=False,
+        missing_color="white",
+        missing_style={"color": "lightgrey", "hatch": "///", "edgecolor": "0.5"},
+    )
+    missing = ax.collections[-1]
+    assert tuple(missing.get_facecolor()[0]) == to_rgba("lightgrey")
+    assert missing.get_hatch() == "///"
+    assert tuple(missing.get_edgecolor()[0]) == to_rgba("0.5")
+    plt.close(fig)
+
+
+def test_map_cell_missing_style_rejects_unknown_keys():
+    from idd_figures.lib.geo_fixture import SYNTHETIC_EXTENT
+    from idd_figures.lib.painters.maps import map_cell_painter
+
+    cmap, norm, _ = binned_colormap(_BINS)
+    fig, ax = _geoax()
+    with pytest.raises(ValueError, match="missing_style"):
+        map_cell_painter(
+            ax,
+            extent=SYNTHETIC_EXTENT,
+            gdf=_synthetic_with_a_missing_value(),
+            value_col="value",
+            cmap=cmap,
+            norm=norm,
+            ocean=False,
+            missing_style={"pattern": "///"},
+        )
+    plt.close(fig)

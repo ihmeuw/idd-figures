@@ -92,3 +92,17 @@ def test_colorbar_inset_fills_swatch_rectangle():
     assert abs(h_frac - (0.85 - 0.45)) < 0.02  # band height == bin_top - bin_bottom
     assert abs(y0_frac - 0.45) < 0.02  # band bottom == bin_bottom
     plt.close(fig)
+
+
+def test_legend_painter_fills_a_grid_cell_directly():
+    from idd_figures.lib.layouts.grids import cell, grid, paint, panel_grid
+
+    _, _, colors = binned_colormap([0, 25, 50, 75, 100])
+    labels = map_bin_labels([0, 25, 50, 75, 100])
+    spec = grid(
+        (1, 1),
+        [cell((0, 0), paint(bin_legend_panel, None, colors=colors, labels=labels), name="key")],
+    )
+    fig = panel_grid(spec, figsize=(4, 1))
+    assert len(fig.axes_by_name["key"].patches) == 4
+    plt.close(fig)

@@ -15,6 +15,7 @@ __all__ = ["bin_legend_panel"]
 
 def bin_legend_panel(
     ax,
+    _data=None,
     *,
     colors=None,
     labels=None,
@@ -40,6 +41,9 @@ def bin_legend_panel(
     Colorbar (``use_colorbar=True``): ``fig.colorbar(mappable, cax=ax, ...)``;
     ``ticks`` pins the tick POSITIONS (data units — e.g. natural-unit ticks on a
     log norm), and ``labels`` then relabels exactly those positions.
+
+    ``_data`` is the data argument a grid cell passes and is not used, so
+    ``paint(bin_legend_panel, None, colors=..., labels=...)`` fills a cell.
     """
     ax.axis("off")
     if use_colorbar:

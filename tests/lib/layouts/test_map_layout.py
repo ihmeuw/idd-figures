@@ -589,3 +589,99 @@ def test_world_choropleth_continuous_if_ne_available():
         pytest.skip(f"Natural Earth admin0 unavailable: {type(e).__name__}: {e}")
     assert isinstance(fig, Figure)
     plt.close(fig)
+
+
+def _continents_with_a_missing_value():
+    import numpy as np
+
+    from idd_figures.lib.geo_fixture import make_synthetic_continents
+
+    gdf = make_synthetic_continents()
+    gdf.loc[0, "value"] = np.nan
+    return gdf
+
+
+def test_map_facet_missing_style_cascades_figure_to_panel():
+    from matplotlib.colors import to_rgba
+
+    from idd_figures.lib.geo_fixture import SYNTHETIC_EXTENT
+    from idd_figures.lib.layouts.maps import map_facet
+
+    cmap, norm, _ = binned_colormap([0, 50, 100])
+    p = {
+        "gdf": _continents_with_a_missing_value(),
+        "value_col": "value",
+        "cmap": cmap,
+        "norm": norm,
+    }
+    fig = map_facet(
+        [
+            {
+                "panels": [dict(p), dict(p, missing_style={"hatch": "xx"})],
+                "extent": SYNTHETIC_EXTENT,
+                "cbar": None,
+            }
+        ],
+        fig_width=10,
+        missing_style={"color": "lightgrey", "hatch": "///", "edgecolor": "0.4"},
+    )
+    first = fig.axes_by_name["map:r0c0"].collections[-1]
+    second = fig.axes_by_name["map:r0c1"].collections[-1]
+    assert first.get_hatch() == "///"  # the figure level
+    assert second.get_hatch() == "xx"  # the panel wins that key
+    for missing in (first, second):  # the other keys fall through from the figure level
+        assert tuple(missing.get_facecolor()[0]) == to_rgba("lightgrey")
+        assert tuple(missing.get_edgecolor()[0]) == to_rgba("0.4")
+    plt.close(fig)
+
+
+def test_map_panel_missing_style_reaches_the_map():
+    from idd_figures.lib.geo_fixture import SYNTHETIC_EXTENT
+    from idd_figures.lib.layouts.maps import map_panel
+
+    cmap, norm, colors = binned_colormap([0, 50, 100])
+    fig = map_panel(
+        extent=SYNTHETIC_EXTENT,
+        gdf=_continents_with_a_missing_value(),
+        value_col="value",
+        cmap=cmap,
+        norm=norm,
+        colors=colors,
+        bin_labels=["low", "high"],
+        ocean=False,
+        missing_style={"color": "lightgrey", "hatch": "///"},
+    )
+    assert fig.axes_by_name["map"].collections[-1].get_hatch() == "///"
+    plt.close(fig)
+
+
+def test_map_facet_preview_keeps_the_ocean_fill_and_skips_natural_earth():
+    from matplotlib.colors import to_rgba
+
+    from idd_figures.lib.geo_fixture import SYNTHETIC_EXTENT, make_synthetic_continents
+    from idd_figures.lib.layouts.maps import _preview_ocean, map_facet
+
+    assert _preview_ocean("fill", preview=True) == "fill"
+    assert _preview_ocean(ocean=True, preview=True) is False
+    assert _preview_ocean(ocean=True, preview=False) is True
+    assert _preview_ocean(ocean=False, preview=False) is False
+
+    cmap, norm, _ = binned_colormap([0, 50, 100])
+    p = {"gdf": make_synthetic_continents(), "value_col": "value", "cmap": cmap, "norm": norm}
+    fig = map_facet(
+        [
+            {
+                "panels": [dict(p, ocean="fill"), dict(p, ocean=True), dict(p)],
+                "extent": SYNTHETIC_EXTENT,
+                "cbar": None,
+            }
+        ],
+        fig_width=10,
+        ocean_style={"color": "#A6B6DC", "alpha": 0.5},
+        preview=True,
+    )
+    filled, natural_earth, none = (fig.axes_by_name[f"map:r0c{j}"] for j in range(3))
+    assert filled.get_facecolor() == to_rgba("#A6B6DC", 0.5)
+    assert natural_earth.get_facecolor() == none.get_facecolor()  # no fill, and no NE feature
+    assert not natural_earth.artists
+    plt.close(fig)

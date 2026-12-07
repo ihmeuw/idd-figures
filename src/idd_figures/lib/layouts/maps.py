@@ -52,6 +52,7 @@ _CELL_CONCERNS = (
     "poly_style",
     "disputed_style",
     "letter_style",
+    "missing_style",
 )
 
 
@@ -66,6 +67,15 @@ def _cascade_styles(fig_styles, row, panel):
 
 
 __all__ = ["map_facet", "map_panel"]
+
+
+def _preview_ocean(ocean, *, preview):
+    """A panel's ocean option as drawn: a preview skips the Natural Earth ocean
+    (``True``) and keeps the background fill (``"fill"``), which needs no data."""
+    if preview and ocean != "fill":
+        return False
+    return ocean
+
 
 _FULL_BLEED = {"left": 0.0, "right": 1.0, "top": 1.0, "bottom": 0.0}
 
@@ -120,6 +130,7 @@ def map_panel(
     poly_style=None,
     disputed_style=None,
     letter_style=None,
+    missing_style=None,
     title_style=None,
     subtitle_style=None,
     legend_title_style=None,
@@ -159,7 +170,8 @@ def map_panel(
     Style dicts (same vocabulary/cascade as ``map_facet``, DECISIONS 2026-08-04):
     the map-cell concerns (``ocean_style``, ``backdrop_style``, ``coastline_style``,
     ``border_style``, ``admin1_style``, ``boundary_style``, ``poly_style``,
-    ``disputed_style``, ``letter_style``) flow to ``map_cell_painter``;
+    ``disputed_style``, ``letter_style``, ``missing_style``) flow to
+    ``map_cell_painter``;
     ``title_style``/``subtitle_style``/``legend_title_style`` are text kwargs that
     win over the matching ``*_fontsize``; ``bar_style`` carries any
     ``bin_legend_panel`` knob and wins over ``legend_fontsize``."""
@@ -199,6 +211,7 @@ def map_panel(
             poly_style=poly_style,
             disputed_style=disputed_style,
             letter_style=letter_style,
+            missing_style=missing_style,
         )
 
     def _draw_legend(ax, _data=None):
@@ -262,10 +275,6 @@ def map_panel(
     ax_map.set_aspect(1.0, adjustable="box")  # lon/lat degrees draw equal; the box already matches
     _assert_map_box_matches_extent(fig, ax_map, extent)
     return fig
-
-
-def _legend_paint(ax, _data=None, **kw):
-    return bin_legend_panel(ax, **kw)
 
 
 def _panel_mappable(panel):
@@ -415,7 +424,7 @@ def _bar_content(panel, bar_label, fontsize, band=None, ticks=None, tick_labels=
             )
             raise ValueError(msg)
         return paint(
-            _legend_paint,
+            bin_legend_panel,
             None,
             colors=panel["colors"],
             labels=panel.get("bin_labels"),
@@ -425,7 +434,7 @@ def _bar_content(panel, bar_label, fontsize, band=None, ticks=None, tick_labels=
         msg = "cbar_tick_labels requires cbar_ticks (labels relabel exactly those positions)"
         raise ValueError(msg)
     return paint(
-        _legend_paint,
+        bin_legend_panel,
         None,
         mappable=_panel_mappable(panel),
         use_colorbar=True,
@@ -462,6 +471,7 @@ def map_facet(
     poly_style=None,
     disputed_style=None,
     letter_style=None,
+    missing_style=None,
     preview=False,
 ):
     """Multi-panel map figure: rows of fixed-aspect map panels + group colorbar rows.
@@ -472,6 +482,7 @@ def map_facet(
                      "cmap": ..., "norm": ...,             # or "vmin"/"vmax"
                      "colors": ..., "bin_labels": ...,     # optional: discrete legend
                      "title": ..., "name": ...,
+                     "ocean": bool | "fill",               # NE ocean, or a background fill
                      "lakes"/"coastlines"/"borders": bool, # NE features (skipped in preview)
                      "masked_color": ..., "disputed_gdf": ..., "admin1_gdf": ...,
                      "panel_letter": ...,
@@ -493,7 +504,9 @@ def map_facet(
     edgecolor, linewidth}, ``coastline_style``/``border_style``/
     ``admin1_style``/``disputed_style`` {color, linewidth, linestyle, alpha},
     ``boundary_style`` {color, linewidth}, ``poly_style`` {edgecolor,
-    linewidth}, ``letter_style`` (text kwargs + x/y). ``title_style`` styles
+    linewidth}, ``missing_style`` {color, hatch, edgecolor, linewidth}
+    (polygons without a value; its ``color`` wins over a panel's
+    ``missing_color``), ``letter_style`` (text kwargs + x/y). ``title_style`` styles
     PANEL titles (any ``set_title`` kwarg: fontsize, fontweight, pad, ...);
     ``figure_title_style`` styles the figure title band (text kwargs, wins
     over ``title_fontsize``); ``bar_style`` carries any ``bin_legend_panel``
@@ -515,7 +528,8 @@ def map_facet(
     per panel (mode "each" only), for rows whose bars carry different scales.
     Map cells get explicit
     aspect (never "auto") and the box guard raises on mismatch. ``preview=True``
-    skips data draws and Natural Earth features and marks the figure so
+    skips data draws and Natural Earth features (``ocean="fill"`` is a
+    background colour, not Natural Earth, and is kept) and marks the figure so
     ``io.save_figure`` suffixes ``_preview``. Named axes come back via
     ``fig.axes_by_name`` (defaults ``map:r{i}c{j}`` / ``cbar:r{i}[c{j}]``;
     the title band is ``"title"``).
@@ -532,6 +546,7 @@ def map_facet(
         "poly_style": poly_style,
         "disputed_style": disputed_style,
         "letter_style": letter_style,
+        "missing_style": missing_style,
     }
 
     outer_cells, heights, map_names = [], [], []
@@ -571,7 +586,7 @@ def map_facet(
                         missing_color=p.get("missing_color"),
                         masked_color=p.get("masked_color"),
                         panel_letter=p.get("panel_letter"),
-                        ocean=not preview and p.get("ocean", False),
+                        ocean=_preview_ocean(p.get("ocean", False), preview=preview),
                         lakes=not preview and p.get("lakes", False),
                         coastlines=not preview and p.get("coastlines", False),
                         borders=not preview and p.get("borders", False),

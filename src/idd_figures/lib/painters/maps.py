@@ -43,6 +43,12 @@ _FEATURE_LINE = {  # cartopy features take edgecolor, not color
     "alpha": "alpha",
 }
 _FILL = {"color": "color", "alpha": "alpha", "edgecolor": "edgecolor", "linewidth": "linewidth"}
+_MISSING = {  # polygons without a value: fill, hatch and outline
+    "color": "missing_color",
+    "hatch": "missing_hatch",
+    "edgecolor": "missing_edgecolor",
+    "linewidth": "missing_linewidth",
+}
 
 
 def basemap_painter(
@@ -118,12 +124,19 @@ def choropleth_painter(
     linewidth=0,
     missing_color=None,
     zorder=2,
+    missing_hatch=None,
+    missing_edgecolor=None,
+    missing_linewidth=None,
 ):
     """Fill polygons in ``gdf`` by ``value_col`` (binned via ``cmap``/``norm``); return ``ax``.
 
     Admin-agnostic: works for any level — it's just whichever GeoDataFrame you pass.
     ``boundary_gdf`` overlays outlines (e.g. admin0) on top; ``missing_color`` fills
     polygons whose value is NaN (else they fall through to the basemap backdrop).
+    ``missing_hatch`` (a matplotlib hatch, ``"///"``) hatches them and
+    ``missing_edgecolor`` / ``missing_linewidth`` outline them; a hatch is drawn in
+    the edge colour (``"0.3"`` unless given), and without a ``missing_color`` the
+    fill stays transparent, so the backdrop shows under the hatch.
     """
     plot_kw = {
         "column": value_col,
@@ -136,8 +149,21 @@ def choropleth_painter(
         "transform": _PC,
         "zorder": zorder,
     }
-    if missing_color is not None:
-        plot_kw["missing_kwds"] = {"color": missing_color}
+    missing = {
+        key: value
+        for key, value in (
+            ("color", missing_color),
+            ("hatch", missing_hatch),
+            ("edgecolor", missing_edgecolor),
+            ("linewidth", missing_linewidth),
+        )
+        if value is not None
+    }
+    if missing:
+        if "hatch" in missing:
+            missing.setdefault("edgecolor", "0.3")
+        missing.setdefault("color", "none")
+        plot_kw["missing_kwds"] = missing
     gdf.plot(**plot_kw)
     if boundary_gdf is not None:
         boundary_gdf.boundary.plot(
@@ -253,6 +279,7 @@ def map_cell_painter(
     poly_style=None,
     disputed_style=None,
     letter_style=None,
+    missing_style=None,
 ):
     """ONE complete map cell: basemap + (choropleth | raster) + disputed lines + letter.
 
@@ -267,8 +294,10 @@ def map_cell_painter(
     ``coastline_style``/``admin1_style`` {color, linewidth, linestyle, alpha},
     ``border_style``/``disputed_style`` likewise, ``boundary_style`` {color,
     linewidth} (the ``boundary_gdf`` overlay), ``poly_style`` {edgecolor,
-    linewidth} (choropleth polygon edges), ``letter_style`` (matplotlib text
-    kwargs, plus x/y in axes fraction). Unset keys keep the painter defaults.
+    linewidth} (choropleth polygon edges), ``missing_style`` {color, hatch,
+    edgecolor, linewidth} (choropleth polygons without a value; its ``color``
+    wins over ``missing_color``), ``letter_style`` (matplotlib text kwargs, plus
+    x/y in axes fraction). Unset keys keep the painter defaults.
     """
     basemap_painter(
         ax,
@@ -299,7 +328,10 @@ def map_cell_painter(
                 cmap=cmap,
                 norm=norm,
                 boundary_gdf=boundary_gdf,
-                missing_color=missing_color,
+                **{
+                    "missing_color": missing_color,
+                    **style_kwargs(missing_style, _MISSING, "missing_style"),
+                },
                 **boundary_kw,
                 **style_kwargs(
                     poly_style, {"edgecolor": "edgecolor", "linewidth": "linewidth"}, "poly_style"
