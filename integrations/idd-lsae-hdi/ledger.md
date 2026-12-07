@@ -61,15 +61,21 @@ none of their calls needs it once the edge layer is a second call with `edgecolo
 
 | Painter | Mark | Why not an option |
 |---|---|---|
-| `histogram_panel` | binned counts of one sample, optionally weighted | no existing painter bins |
-| `bars_panel` | one bar per row and part, `arrangement="stacked"` or `"grouped"`, upright or horizontal, intervals, value labels | no bar-from-zero mark exists; stacked and grouped are one painter because only the bars' positions differ |
-| `waterfall_panel` | signed steps, each starting where the last ended, colored by sign, with a total | different data contract (an ordered run of signed steps) and color encoding (sign) from `bars_panel` |
-| `areas_panel` | bands stacked over an ordered x, colored per band or by a value per band or per segment | a filled, stacked band is a different mark from a line; one painter covers their `stacked_area_panel` and `value_areas_panel` |
-| `pies_panel` | one pie per row, wedges by share or equal, radius per pie or per wedge, by radius or area | no existing painter draws wedges |
-| `heatmap_panel` | a matrix as colored cells with optional cell text | no existing painter draws a matrix |
-| `hexbin_panel` | hexagonal bins colored by count or by a reduced value | binned density, not a point mark |
-| `composition_arrows_panel` | one arrow per row between two share points on the ternary Axes | two points per row and an arrow mark; `composition_panel` draws one point per row |
-| `beeswarm_panel` | the existing beeswarm under the painter contract | not new drawing: `idd_beeswarm` now calls it, so there is one implementation |
+| `histogram_panel` (`painters/histogram.py`) | binned counts of one sample, optionally weighted; filled, outlined or both | no existing painter bins |
+| `bars_panel` (`painters/bars.py`) | one bar per row of a tidy frame (`x`, `value`, `hue`); `arrangement="stacked"` or `"grouped"`; upright or horizontal; `base` column; `lo` / `hi` intervals; value labels; `width` / `offset` within the slot | no bar-from-a-base mark existed (`range_bars_panel` draws a lo-to-hi line with a median and a mean per snapshot); stacked and grouped are one painter because only the bars' positions differ |
+| `areas_panel` (`painters/areas.py`) | bands stacked over an ordered x from a tidy frame, colored per band, or by a value per band or per segment | a filled, stacked band is a different mark from a line; one painter covers their `stacked_area_panel` and `value_areas_panel` |
+| `pies_panel` (`painters/pies.py`) | one pie per position, sized in points; an `angle` column and a `radius` column | no existing painter draws wedges |
+| `heatmap_panel` (`painters/heatmap.py`) | a table of values as colored cells, with the value optionally written in | no existing painter draws a table of cells |
+| `hexbin_panel` (`painters/hexbin.py`) | hexagonal bins colored by count or by a statistic of a third column | a binned mark, not a point per row |
+| `composition_arrows_panel` (`painters/composition.py`) | one arrow per row between two share points on the ternary Axes | two points per row and an arrow mark; `composition_panel` draws one point per row |
+| `beeswarm_panel` (`painters/beeswarm.py`) | the existing beeswarm under the painter contract | not new drawing: `idd_beeswarm` now calls it, so there is one implementation |
+
+A waterfall is not in this table: it is `bars_panel` with a `base` column (section 3). The
+first draft of this ledger gave it a painter of its own; the difference from a bar chart is
+where each bar starts and what its color encodes, which is an option and a `hue`.
+
+All of these take a tidy frame, as `lines_panel` does. Their local painters take wide
+frames (one column per part); the figure function melts (section 7).
 
 ## 3. Composed from existing painters (no new painter)
 
@@ -86,7 +92,11 @@ configuration in the figure function; no painter is written for it. A categorica
 | `dumbbell_panel` | two `scatter_panel` layers (start, end); the joining line is the `xerr` of one of them (the interval takes its two ends, in either order) |
 | `strip_panel` | `scatter_panel` with `jitter`; the center mark is a second layer with `marker="_"` on the per-category frame the figure function computes |
 | `stacked_area_panel` | `areas_panel` with `colors` |
-| `value_areas_panel` | `areas_panel` with `color_col` and `color_by="segment"` |
+| `value_areas_panel` | `areas_panel` with `color_col` and `color_by="segment"` (`per_segment=False` is `color_by="series"`, which needs one value per band) |
+| `stacked_bars_panel` | `bars_panel` (the default arrangement); a stack per group inside each slot is one call per group with a narrower `width` and an `offset`, as theirs does it |
+| `grouped_bars_panel` | `bars_panel(arrangement="grouped")`; `value_fmt` as theirs |
+| `waterfall_panel` | `bars_panel` with `base` = the running sum of the values before each row and `hue` = the sign (`colors` by sign); the total is one more row that starts at zero. Three lines in the figure function; the test `test_a_waterfall_is_bars_with_a_base_column` shows them |
+| `pie_row_panel` | `pies_panel` on the pies' codes: `shares` -> the `angle` column; `equal_angles` -> `angle=None`; `radius` -> the `radius` column (a value per pie); `part_radius` -> `radius` = the value column; `area` -> `scale="area"`; `ring` / `ring_fill` -> `ring=True` or `ring={"facecolor": ...}`; the names under the pies are `ax.set_xticks` |
 | `value_lines_panel` | `lines_panel` with `color_col` |
 | `category_legend_panel` | the grid's `legend(...)` cell with `style.legend_handles` |
 
@@ -98,12 +108,13 @@ configuration in the figure function; no painter is written for it. A categorica
 | `point_labels` | same | a text beside each chosen row's point, fixed offset in points |
 | `corner_text` | same | a note in a named corner of the axes |
 | `axes_legend` | same | a legend inside the axes; `loc` is required and `"best"` is refused |
-| `interval_bars` | same | a segment per row between two interval-end columns, horizontal or vertical; what `scatter_panel` and `trajectory_panel` call for `xerr` / `yerr` |
+| `interval_bars` | same | a segment per row between two interval-end columns, horizontal or vertical, with optional caps (`capsize`); what `scatter_panel`, `trajectory_panel` and `bars_panel` call for their intervals |
 | `layers_panel` | `lib/painters/layers.py` | several painter calls on one Axes as one grid cell (section 3) |
 | `legend_handles` | `lib/style.py` | `(handles, labels)` of patch, line or marker handles from a label-to-color mapping |
 | `categorical_scale` | `lib/colors.py` | `(cmap, norm, colors)` for an ordered list of categories, the same triple `binned_colormap` returns, for `choropleth_painter` and the bin legend |
 | `category_codes` | same | each value's position in the ordered list (NaN for missing, an error for a value not listed); the code column `categorical_scale` colors, and the positions of a categorical axis |
 | `flagged` | `lib/frames.py` | the rows where a boolean column is true (missing counts as false) |
+| `per_series` | `lib/style.py` | one style value, or a dict of them keyed by hue value (what `lines_panel` did privately; now shared with `bars_panel` and `areas_panel`) |
 
 The three annotation painters that need no frame (`reference_lines`, `corner_text`,
 `axes_legend`) take `(ax, _data=None, ...)`, so each is also a grid cell's painter or a
@@ -136,8 +147,13 @@ page with the hover script). In scope by Bobby's ruling. Disposition and status:
 | `legend=`, `ref_lines=`, `logx=`, `logy=` passed into painters | most of their local painters | here painters draw marks; a legend, reference lines and an axis scale are separate calls on the same Axes (`axes_legend`, `reference_lines`, `ax.set_xscale`). `scatter_panel` keeps its existing `ref_lines`. (Claude's call.) |
 | The median line of a histogram | `histogram_panel(median=True)` | the painter computes no statistic; which weighted median is drawn is a method choice that belongs to the caller. Compute it and pass it to `reference_lines(v=[...])` |
 | The clip note of a histogram | `histogram_panel(clip_note=True)` | count the values outside the edges in the figure function and write them with `corner_text` in a named corner |
-| Wide frames for stacked areas | `stacked_area_panel(parts=...)` | `areas_panel` is tidy (`x`, `value`, `hue`), as `lines_panel` is; melt the frame |
-| Pies sized by slot | `pie_row_panel` (radius in slots, `set_aspect("equal")`) | `pies_panel` sizes pies in points at data positions, as `scatter_panel` sizes markers, so no aspect is involved |
+| Wide frames (one column per part) for bars, areas and pies; a matrix for the heatmap | `stacked_bars_panel(parts=...)`, `grouped_bars_panel(series=...)`, `stacked_area_panel(parts=...)`, `pie_row_panel(parts=...)`, `heatmap_panel(df)` | the painters here are tidy (`x`, `value`, `hue`; `x`, `y`, `value` for the heatmap), as `lines_panel` is; melt the frame (their heatmap wrapper already accepts the long form) |
+| Shares normalized inside the painter | `stacked_area_panel(normalize=True)` | `areas_panel` stacks what it is given; the division by the row sum is the figure function's |
+| Pies sized by slot | `pie_row_panel` (radius in slots, `set_aspect("equal")`) | `pies_panel` sizes pies in points at data positions, as `scatter_panel` sizes markers, so no aspect is set; `max_radius` is in points |
+| The heatmap as an image | `heatmap_panel` (`imshow`, which sets the aspect to equal; the bar read from `ax.images[-1]`; text white above the midpoint of the range) | `heatmap_panel` here is a `pcolormesh` on the cell's own shape, colored through `norm`; the text is black or white by the cell's luminance, which also holds on a diverging map where both ends are dark |
+| Log counts as a flag | `hexbin_panel(log_counts=True)` | `norm=LogNorm()`; the same norm object builds the color bar |
+| A waterfall total found by its label | `waterfall_panel(total_label=...)` takes a row with that label as the total | the frame says where every bar starts (`base`); the total is a row like the others |
+| y ticks hidden by the painter | `histogram_panel(hide_y=True)` | `ax.set_yticks([])` in the figure function (their `spec_histograms` already does this) |
 | The triangle with negative shares on a plain Axes with a hand-drawn frame | `composition_panel(negatives="keep")`, `triangle_frame`, `project_shares` | the ternary Axes draws those rows once the limits are widened (`plot_composition(ternary_lim=...)` or `tax.set_ternary_lim`), and `unit_triangle=True` outlines the shares between 0 and 1; dropping or clamping negative shares is data preparation in the figure function. Verified here with a rendered test: such a row is clipped at the unit limits and drawn at widened ones |
 | A figure whose size is found by measuring what was drawn | `layouts/grids.py`: `_fit_to_content`, `_legend_rows`, `_clear_title` | DECISIONS 2026-08-02 ("No automatic anything") and 2026-07-01 (explicit GridSpec; no `tight_layout`, `constrained_layout` or `bbox_inches="tight"`): growing the figure from measured tight bounding boxes is the same mechanism under another name. Sizes and bands are declared. (Claude's reading of the two entries; Bobby's to overrule.) |
 
@@ -154,7 +170,7 @@ page with the hover script). In scope by Bobby's ruling. Disposition and status:
 | Group | Contents | State |
 |---|---|---|
 | A | sections 1, 3 and 4; `beeswarm_panel` from section 2; the negative-share triangle | built and tested: 4893522 (helpers, annotation painters, `layers_panel`), b5164b6 (painter options), 3e751fc (maps), 65155ef (beeswarm) |
-| B | the other painters of section 2 | not built |
+| B | the other painters of section 2; `interval_bars(capsize=)`; `per_series` | built and tested: a40ed81 (`per_series`, caps, type fixes), d55330a (`bars_panel`), ba03fbb (histogram, areas, pies, heatmap, hexbin), 5f5271d (ternary arrows) |
 | C | section 5 | not built |
 | D | section 6 | not built |
 
