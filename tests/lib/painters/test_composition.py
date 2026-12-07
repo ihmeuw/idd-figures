@@ -1,4 +1,4 @@
-"""Unit tests for composition_panel (needs the optional mpltern dependency)."""
+"""Unit tests for the ternary painters (they need the optional mpltern dependency)."""
 
 import matplotlib.pyplot as plt
 import numpy as np
@@ -8,7 +8,7 @@ from matplotlib.colors import Normalize, to_rgba
 
 pytest.importorskip("mpltern")
 
-from idd_figures.lib.painters.composition import composition_panel
+from idd_figures.lib.painters.composition import composition_arrows_panel, composition_panel
 
 _DF = pd.DataFrame(
     {
@@ -127,4 +127,78 @@ def test_unit_triangle_outlines_zero_to_one_and_leaves_the_limits_alone():
     corners = tax.transProjection.transform([[1, 0, 0], [0, 1, 0], [0, 0, 1], [1, 0, 0]])
     assert np.allclose(outline.get_xydata(), corners)
     assert tax.get_tlim() == pytest.approx((-0.4, 1.4))
+    plt.close(fig)
+
+
+# ---------------------------------------------------------------------------
+# composition_arrows_panel
+# ---------------------------------------------------------------------------
+
+_MOVES = pd.DataFrame(
+    {
+        "t0": [6.0, 0.2],
+        "l0": [2.0, 0.5],
+        "r0": [2.0, 0.3],
+        "t1": [0.3, 0.1],
+        "l1": [0.3, 0.2],
+        "r1": [0.4, 0.7],
+        "v": [1.0, 3.0],
+    }
+)
+_ENDS = {"start": ["t0", "l0", "r0"], "end": ["t1", "l1", "r1"]}
+
+
+def _projected(tax, shares):
+    shares = np.asarray(shares, dtype=float)
+    return tax.transProjection.transform(shares / shares.sum(axis=1, keepdims=True))
+
+
+def test_arrows_run_from_the_start_shares_to_the_end_shares():
+    fig, tax = _ternary()
+    assert composition_arrows_panel(tax, _MOVES, **_ENDS) is tax
+    (arrows,) = tax.collections
+    tails = _projected(tax, _MOVES[_ENDS["start"]])  # the first row sums to 10: rescaled
+    heads = _projected(tax, _MOVES[_ENDS["end"]])
+    assert np.allclose(arrows.get_offsets(), tails)
+    assert np.allclose(np.column_stack([arrows.U, arrows.V]), heads - tails)
+    assert (arrows.angles, arrows.scale_units, arrows.scale) == ("xy", "xy", 1)
+    assert tuple(arrows.get_facecolor()[0]) == to_rgba("C0", 0.8)
+    assert arrows.width == 0.004
+    plt.close(fig)
+
+
+def test_arrows_take_one_colour_or_a_value_through_the_given_norm():
+    fig, tax = _ternary()
+    composition_arrows_panel(tax, _MOVES, color="red", alpha=1.0, width=0.01, zorder=5, **_ENDS)
+    arrows = tax.collections[0]
+    assert tuple(arrows.get_facecolor()[0]) == to_rgba("red")
+    assert (arrows.width, arrows.get_zorder()) == (0.01, 5)
+    plt.close(fig)
+
+    norm = Normalize(0, 4)
+    fig, tax = _ternary()
+    composition_arrows_panel(tax, _MOVES, color_col="v", cmap="magma", norm=norm, **_ENDS)
+    arrows = tax.collections[0]
+    assert arrows.get_array().tolist() == [1.0, 3.0]
+    assert arrows.norm is norm
+    assert arrows.get_cmap().name == "magma"
+    plt.close(fig)
+
+
+def test_arrows_leave_the_corner_labels_alone_unless_given():
+    fig, tax = _ternary()
+    composition_panel(tax, _DF, labels=["T", "L", "R"], **_KW)
+    composition_arrows_panel(tax, _MOVES, **_ENDS)
+    assert tax.get_tlabel() == "T"
+    composition_arrows_panel(tax, _MOVES, labels=["a", "b", "c"], **_ENDS)
+    assert (tax.get_tlabel(), tax.get_llabel(), tax.get_rlabel()) == ("a", "b", "c")
+    plt.close(fig)
+
+
+def test_arrows_without_normalize_use_the_shares_as_given():
+    shares = _MOVES.assign(t0=0.6, l0=0.2, r0=0.2).iloc[[0]]
+    fig, tax = _ternary()
+    composition_arrows_panel(tax, shares, normalize=False, **_ENDS)
+    tails = tax.transProjection.transform(shares[_ENDS["start"]].to_numpy())
+    assert np.allclose(tax.collections[0].get_offsets(), tails)
     plt.close(fig)

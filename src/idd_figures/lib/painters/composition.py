@@ -1,6 +1,8 @@
-"""Ternary composition painter (mpltern engine).
+"""Ternary composition painters (mpltern engine).
 
-Draws a scatter of three shares on a ternary axis, coloured by a fourth column.
+``composition_panel`` draws a scatter of three shares on a ternary axis, coloured
+by a fourth column; ``composition_arrows_panel`` draws an arrow per row between
+two such points (a unit's shares at two times).
 mpltern is an OPTIONAL dependency, imported lazily; the painter draws on a
 ternary Axes the layout creates (``projection="ternary"``), like a map's
 GeoAxes. ``gridlines`` is exposed so callers can turn mpltern's grid off and
@@ -20,7 +22,7 @@ import pandas as pd
 
 from idd_figures.lib.painters.annotations import point_labels
 
-__all__ = ["composition_panel"]
+__all__ = ["composition_arrows_panel", "composition_panel"]
 
 
 def composition_panel(
@@ -110,4 +112,55 @@ def composition_panel(
         tax.grid(visible=True, linewidth=0.4)
     else:
         tax.grid(visible=False)
+    return tax
+
+
+def composition_arrows_panel(
+    tax,
+    df,
+    *,
+    start,
+    end,
+    color_col=None,
+    cmap="viridis",
+    norm=None,
+    color="C0",
+    width=0.004,
+    alpha=0.8,
+    normalize=True,
+    labels=None,
+    zorder=None,
+):
+    """Draw one arrow per row between two share points on a ternary Axes; return ``tax``.
+
+    ``start`` and ``end`` are the (top, left, right) column triples of the
+    arrow's tail and head. With ``normalize`` each triple is rescaled to sum to
+    1 per row. ``tax`` must be a ``projection="ternary"`` Axes.
+
+    With ``color_col`` the arrows are coloured by that column through ``cmap``
+    and ``norm`` (build the colour bar from ``ScalarMappable(norm, cmap)`` on the
+    same ``norm``); without it every arrow takes ``color``. ``width`` is the
+    shaft's width as a fraction of the Axes' width (matplotlib's ``quiver``).
+    ``labels`` names the three corners; None leaves the corner labels alone, so
+    the arrows can be a layer over :func:`composition_panel`.
+    """
+    tails = df[list(start)].to_numpy(dtype="float64")
+    heads = df[list(end)].to_numpy(dtype="float64")
+    if normalize:
+        tails = tails / tails.sum(axis=1, keepdims=True)
+        heads = heads / heads.sum(axis=1, keepdims=True)
+    steps = heads - tails
+    # angles/scale_units/scale: the arrow runs exactly from its tail to its head
+    options = {"angles": "xy", "scale_units": "xy", "scale": 1, "width": width, "alpha": alpha}
+    if zorder is not None:
+        options["zorder"] = zorder
+    if color_col is None:
+        tax.quiver(*tails.T, *steps.T, color=color, **options)
+    else:
+        tones = df[color_col].to_numpy(dtype="float64")
+        tax.quiver(*tails.T, *steps.T, tones, cmap=cmap, norm=norm, **options)
+    if labels is not None:
+        tax.set_tlabel(labels[0])
+        tax.set_llabel(labels[1])
+        tax.set_rlabel(labels[2])
     return tax
