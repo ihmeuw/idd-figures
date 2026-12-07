@@ -319,37 +319,36 @@ def idd_beeswarm(
     actual outline (swarm method only, no phi). ``shape_mode`` "hull" packs a
     non-convex marker ('*', 'P', 'X') by its convex hull; "decompose" packs
     it exactly. See ``marker_shape``.
+
+    The drawing is ``lib.painters.beeswarm.beeswarm_panel`` (the same picture
+    under the painter contract: axes first, returns the axes, no ``show``);
+    this function makes the figure when it gets no ``ax``, calls the painter
+    and shows. ``fig`` is kept for old call sites: the figure is ``ax``'s.
     """
+    from idd_figures.lib.painters.beeswarm import beeswarm_panel
+
     if ax is None:
         fig, ax = plt.subplots(figsize=fig_size)
-    elif fig is None:
-        fig = ax.get_figure()
 
-    y = data[y_var].values
-    if x_var_order is None:
-        x_var_order = data[x_var].unique()
-    x_mapping = {val: idx for idx, val in enumerate(x_var_order)}
-    x = data[x_var].map(x_mapping).values
-
-    if ylim is None:
-        y_diff = max(y) - min(y)
-        ylim = (min(y) - ylim_stretch * y_diff, max(y) + ylim_stretch * y_diff)
-    lo_pad = 0.15 if one_sided else margin + x_edge_pad  # unused side stays slim
-    cat_lim = (min(x) - lo_pad, max(x) + margin + x_edge_pad)
-    if orient == "v":
-        ax.set_ylim(ylim)
-        ax.set_xlim(cat_lim)
-    else:
-        ax.set_xlim(ylim)
-        ax.set_ylim(cat_lim)
-
-    optimal_s, final_positions, max_extent, history = find_optimal_s(
-        x,
-        y,
-        gap_fraction,
-        margin,
-        fig,
+    beeswarm_panel(
         ax,
+        data,
+        category=x_var,
+        value=y_var,
+        hue=color_var,
+        colors=color_dict,
+        order=x_var_order,
+        orient=orient,
+        one_sided=one_sided,
+        value_lim=ylim,
+        value_stretch=ylim_stretch,
+        gap_fraction=gap_fraction,
+        margin=margin,
+        edge_pad=x_edge_pad,
+        marker=marker,
+        draw_margin=draw_margin,
+        # the category axis has always been left without a label
+        **{"xlabel" if orient == "v" else "ylabel": ""},
         tol=tol,
         N_seq=N_seq,
         tol_seq=tol_seq,
@@ -359,47 +358,13 @@ def idd_beeswarm(
         verbose_inner=verbose_inner,
         s_min=s_min,
         s_max=s_max,
-        orient=orient,
-        one_sided=one_sided,
         process_order=process_order,
         bin_order=bin_order,
         method=method,
         phi=phi,
-        marker=marker,
         shape_mode=shape_mode,
-    backend=backend,
-    gravity=gravity,
+        backend=backend,
+        gravity=gravity,
     )
-
-    final_data = data.join(final_positions[["xnew", "ynew"]])
-
-    if draw_margin:
-        line = ax.axvline if orient == "v" else ax.axhline
-        for x_pos in sorted(set(x)):
-            if not one_sided:
-                line(x_pos - margin, color="gray", linestyle=":", linewidth=2)
-            line(x_pos + margin, color="gray", linestyle=":", linewidth=2)
-            line(x_pos, color="gray", linestyle="-", linewidth=0.5, alpha=0.3)
-
-    for level, sub in final_data.groupby(color_var, sort=False):
-        ax.scatter(
-            sub["xnew"],
-            sub["ynew"],
-            s=optimal_s,
-            marker=marker,
-            facecolors=color_dict[level],
-            edgecolors=None,
-            linewidths=SCATTER_LW,
-        )
-
-    ticks, labels = list(x_mapping.values()), list(x_mapping.keys())
-    if orient == "v":
-        ax.set_xticks(ticks)
-        ax.set_xticklabels(labels)
-        ax.set_xlabel("")
-    else:
-        ax.set_yticks(ticks)
-        ax.set_yticklabels(labels)
-        ax.set_ylabel("")
 
     plt.show()
