@@ -52,3 +52,35 @@ def test_ui_tick_formatter_rounds():
     fmt = ui_tick_formatter()
     assert isinstance(fmt, FuncFormatter)
     assert fmt(1234.5, None) == "1230"
+
+
+def test_legend_handles_follow_the_mapping_order_and_kind():
+    from matplotlib.colors import to_rgba
+    from matplotlib.lines import Line2D
+    from matplotlib.patches import Patch
+
+    from idd_figures.lib.style import legend_handles
+
+    colors = {"north": "#ff0000", "south": "#0000ff"}
+    handles, labels = legend_handles(colors)
+    assert labels == ["north", "south"]
+    assert all(isinstance(h, Patch) for h in handles)
+    assert handles[0].get_facecolor() == to_rgba("#ff0000")
+
+    lines, _ = legend_handles(colors, kind="line", styles={"south": {"linestyle": "--"}})
+    assert all(isinstance(h, Line2D) for h in lines)
+    assert lines[0].get_linestyle() == "-"
+    assert lines[1].get_linestyle() == "--"
+
+    dots, _ = legend_handles(colors, kind="marker")
+    assert dots[0].get_marker() == "o"
+    assert dots[0].get_linestyle() == "None"
+
+
+def test_legend_handles_reject_an_unknown_kind():
+    import pytest
+
+    from idd_figures.lib.style import legend_handles
+
+    with pytest.raises(ValueError, match="kind must be"):
+        legend_handles({"a": "C0"}, kind="bar")

@@ -92,3 +92,45 @@ def test_remove_middle_even_with_white_zero_raises():
         binned_colormap(
             [-2, -1, 0, 1, 2], diverging=True, remove_middle=True, force_white_zero=True
         )
+
+
+def test_categorical_scale_maps_code_k_to_category_k():
+    import numpy as np
+    from matplotlib.colors import to_rgba
+
+    from idd_figures.lib.colors import categorical_scale, category_codes
+
+    categories = ["low", "mid", "high"]
+    palette = {"low": "#111111", "mid": "#777777", "high": "#eeeeee"}
+    cmap, norm, colors = categorical_scale(categories, palette)
+    assert isinstance(cmap, ListedColormap)
+    assert isinstance(norm, BoundaryNorm)
+    assert colors == ["#111111", "#777777", "#eeeeee"]
+    codes = category_codes(["high", "low", None, float("nan"), "mid"], categories)
+    assert np.array_equal(codes, [2.0, 0.0, np.nan, np.nan, 1.0], equal_nan=True)
+    for code, category in zip([0.0, 1.0, 2.0], categories, strict=True):
+        assert cmap(norm(code)) == to_rgba(palette[category])
+
+
+def test_categorical_scale_needs_a_colour_for_every_category():
+    from idd_figures.lib.colors import categorical_scale
+
+    with pytest.raises(ValueError, match="no colour for the categories"):
+        categorical_scale(["a", "b"], {"a": "red"})
+
+
+def test_category_codes_reject_values_outside_the_categories():
+    from idd_figures.lib.colors import category_codes
+
+    with pytest.raises(ValueError, match="not among the categories"):
+        category_codes(["a", "z"], ["a", "b"])
+
+
+def test_category_codes_read_a_pandas_na_as_missing():
+    import numpy as np
+    import pandas as pd
+
+    from idd_figures.lib.colors import category_codes
+
+    values = pd.array(["a", pd.NA, "b"], dtype="string")
+    assert np.array_equal(category_codes(values, ["a", "b"]), [0.0, np.nan, 1.0], equal_nan=True)

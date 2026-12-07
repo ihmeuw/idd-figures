@@ -1,0 +1,195 @@
+"""Unit tests for the annotation painters (reference lines, point labels, corner text, legend)."""
+
+import matplotlib.pyplot as plt
+import numpy as np
+import pandas as pd
+import pytest
+
+from idd_figures.lib.painters.annotations import (
+    axes_legend,
+    corner_text,
+    point_labels,
+    reference_lines,
+)
+from idd_figures.lib.style import legend_handles
+
+_DF = pd.DataFrame(
+    {
+        "x": [1.0, 2.0, 3.0, np.nan],
+        "y": [4.0, 5.0, 6.0, 7.0],
+        "name": ["a", "b", None, "d"],
+        "show": [True, False, True, True],
+    }
+)
+
+
+def test_reference_lines_draws_each_kind_in_one_style():
+    fig, ax = plt.subplots()
+    out = reference_lines(
+        ax,
+        h=[0.2, 0.4],
+        v=0.5,
+        identity=True,
+        slopes=[(2.0, 1.0)],
+        color="red",
+        linestyle=":",
+        linewidth=1.5,
+        alpha=0.3,
+        zorder=4,
+    )
+    assert out is ax
+    assert len(ax.lines) == 5
+    for line in ax.lines:
+        assert line.get_color() == "red"
+        assert line.get_linestyle() == ":"
+        assert line.get_linewidth() == 1.5
+        assert line.get_alpha() == 0.3
+        assert line.get_zorder() == 4
+    plt.close(fig)
+
+
+def test_reference_lines_accepts_the_data_argument_of_a_grid_cell():
+    fig, ax = plt.subplots()
+    reference_lines(ax, None, h=0)
+    assert len(ax.lines) == 1
+    plt.close(fig)
+
+
+def test_identity_and_sloped_lines_leave_the_data_limits_alone():
+    fig, ax = plt.subplots()
+    ax.scatter([10.0, 11.0], [20.0, 21.0])
+    before = ax.dataLim.frozen().get_points()
+    reference_lines(ax, identity=True, slopes=[(1.0, -5.0)])
+    assert np.array_equal(ax.dataLim.get_points(), before)
+    plt.close(fig)
+
+
+def test_identity_line_before_any_data_does_not_enter_the_limits():
+    fig, ax = plt.subplots()
+    reference_lines(ax, identity=True)
+    ax.scatter([10.0, 11.0], [20.0, 21.0])
+    fig.canvas.draw()
+    assert ax.get_xlim()[0] > 9
+    assert ax.get_ylim()[0] > 19
+    plt.close(fig)
+
+
+def test_identity_line_holds_on_log_axes():
+    fig, ax = plt.subplots()
+    ax.set_xscale("log")
+    ax.set_yscale("log")
+    ax.scatter([10.0, 1000.0], [10.0, 1000.0])
+    reference_lines(ax, identity=True)
+    fig.canvas.draw()
+    plt.close(fig)
+
+
+def test_sloped_line_on_a_log_axis_raises():
+    fig, ax = plt.subplots()
+    ax.set_xscale("log")
+    with pytest.raises(TypeError, match="slope"):
+        reference_lines(ax, slopes=[(1.0, 0.0)])
+    plt.close(fig)
+
+
+def test_point_labels_skips_missing_rows_and_honours_where():
+    fig, ax = plt.subplots()
+    out = point_labels(ax, _DF, x="x", y="y", text="name")
+    assert out is ax
+    # row 2 has no text and row 3 has no x
+    assert [t.get_text() for t in ax.texts] == ["a", "b"]
+    plt.close(fig)
+
+    fig, ax = plt.subplots()
+    point_labels(ax, _DF, x="x", y="y", text="name", where="show")
+    assert [t.get_text() for t in ax.texts] == ["a"]
+    plt.close(fig)
+
+
+def test_point_labels_offset_and_text_kwargs_reach_the_annotation():
+    fig, ax = plt.subplots()
+    point_labels(
+        ax, _DF, x="x", y="y", text="name", offset=(5, -3), fontsize=9, color="blue", ha="right"
+    )
+    note = ax.texts[0]
+    assert note.xyann == (5, -3)
+    assert note.get_fontsize() == 9
+    assert note.get_color() == "blue"
+    assert note.get_ha() == "right"
+    assert note.xy == (1.0, 4.0)
+    plt.close(fig)
+
+
+@pytest.mark.parametrize(
+    ("corner", "ha", "va", "xy"),
+    [
+        ("upper left", "left", "top", (0.0, 1.0)),
+        ("upper right", "right", "top", (1.0, 1.0)),
+        ("lower left", "left", "bottom", (0.0, 0.0)),
+        ("lower right", "right", "bottom", (1.0, 0.0)),
+    ],
+)
+def test_corner_text_anchors_inside_the_named_corner(corner, ha, va, xy):
+    fig, ax = plt.subplots()
+    out = corner_text(ax, text="n = 12", corner=corner, pad=6)
+    assert out is ax
+    note = ax.texts[0]
+    assert note.get_text() == "n = 12"
+    assert (note.get_ha(), note.get_va()) == (ha, va)
+    assert note.xy == xy
+    # the offset points INTO the axes from the corner
+    assert note.xyann == (6 if xy[0] == 0 else -6, 6 if xy[1] == 0 else -6)
+    plt.close(fig)
+
+
+def test_corner_text_rejects_an_unknown_corner():
+    fig, ax = plt.subplots()
+    with pytest.raises(ValueError, match="corner must be one of"):
+        corner_text(ax, text="x", corner="center")
+    plt.close(fig)
+
+
+@pytest.mark.parametrize("loc", ["best", 0])
+def test_axes_legend_refuses_automatic_placement(loc):
+    fig, ax = plt.subplots()
+    ax.plot([0, 1], [0, 1], label="a")
+    with pytest.raises(ValueError, match="explicit loc"):
+        axes_legend(ax, loc=loc)
+    plt.close(fig)
+
+
+def test_axes_legend_requires_loc():
+    import inspect
+
+    loc = inspect.signature(axes_legend).parameters["loc"]
+    assert loc.kind is inspect.Parameter.KEYWORD_ONLY
+    assert loc.default is inspect.Parameter.empty
+
+
+def test_axes_legend_uses_the_labelled_artists_once_each():
+    fig, ax = plt.subplots()
+    ax.plot([0, 1], [0, 1], label="a")
+    ax.plot([0, 1], [1, 0], label="a")
+    ax.plot([0, 1], [1, 1], label="b")
+    out = axes_legend(ax, loc="upper left", fontsize=5)
+    assert out is ax
+    legend = ax.get_legend()
+    assert [t.get_text() for t in legend.get_texts()] == ["a", "b"]
+    assert legend.get_texts()[0].get_fontsize() == 5
+    assert not legend.get_frame_on()
+    plt.close(fig)
+
+
+def test_axes_legend_draws_nothing_without_entries():
+    fig, ax = plt.subplots()
+    axes_legend(ax, loc="upper left")
+    assert ax.get_legend() is None
+    plt.close(fig)
+
+
+def test_axes_legend_takes_built_handles():
+    fig, ax = plt.subplots()
+    handles, labels = legend_handles({"north": "C0", "south": "C1"})
+    axes_legend(ax, loc="lower right", handles=handles, labels=labels)
+    assert [t.get_text() for t in ax.get_legend().get_texts()] == ["north", "south"]
+    plt.close(fig)

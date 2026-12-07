@@ -2,7 +2,16 @@
 
 from __future__ import annotations
 
-__all__ = ["panel_slice"]
+__all__ = ["flagged", "panel_slice"]
+
+
+def flagged(df, column):
+    """The rows of ``df`` whose boolean ``column`` is true.
+
+    A missing flag counts as false (``astype(bool)`` would read NaN as true).
+    """
+    flags = df[column].astype("boolean").fillna(False).to_numpy(dtype=bool)  # noqa: FBT003
+    return df[flags]
 
 
 def panel_slice(df, selection):

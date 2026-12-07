@@ -11,6 +11,7 @@ import numpy as np
 
 __all__ = [
     "distinct_colors",
+    "legend_handles",
     "ordered_legend",
     "size_by_logpop",
     "turn_off_axes",
@@ -47,6 +48,37 @@ def ordered_legend(ax):
     for h, lab in zip(handles, labels, strict=False):
         seen.setdefault(lab, h)
     return list(seen.values()), list(seen.keys())
+
+
+def legend_handles(colors, *, kind="patch", styles=None):
+    """``(handles, labels)`` for a legend of named categories, from label -> colour.
+
+    The entries follow the order of ``colors``. ``kind`` is ``"patch"`` (a filled
+    box), ``"line"`` or ``"marker"`` (a dot); ``styles[label]`` adds to or
+    overrides that handle's own arguments (a line style, a marker, an edge). The
+    pair is what the grid's ``legend(...)`` cell and
+    :func:`idd_figures.lib.painters.annotations.axes_legend` take; two calls of
+    different ``kind`` concatenate into one legend.
+    """
+    from matplotlib.lines import Line2D
+    from matplotlib.patches import Patch
+
+    if kind not in ("patch", "line", "marker"):
+        msg = f"kind must be 'patch', 'line' or 'marker', got {kind!r}"
+        raise ValueError(msg)
+    styles = styles or {}
+    handles = []
+    for name, color in colors.items():
+        extra = dict(styles.get(name, {}))
+        if kind == "patch":
+            handles.append(Patch(**{"facecolor": color, "edgecolor": "none", **extra}))
+        elif kind == "line":
+            handles.append(Line2D([], [], **{"color": color, **extra}))
+        else:
+            handles.append(
+                Line2D([], [], **{"color": color, "marker": "o", "linestyle": "", **extra})
+            )
+    return handles, [str(name) for name in colors]
 
 
 def turn_off_axes(axes):
