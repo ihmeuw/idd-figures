@@ -3,7 +3,13 @@
 import matplotlib.pyplot as plt
 import numpy as np
 
-from idd_figures.lib.style import distinct_colors, ordered_legend, size_by_logpop, turn_off_axes
+from idd_figures.lib.style import (
+    distinct_colors,
+    ordered_legend,
+    per_series,
+    size_by_logpop,
+    turn_off_axes,
+)
 
 
 def test_size_constant_input_is_midpoint():
@@ -84,3 +90,10 @@ def test_legend_handles_reject_an_unknown_kind():
 
     with pytest.raises(ValueError, match="kind must be"):
         legend_handles({"a": "C0"}, kind="bar")
+
+
+def test_per_series_reads_a_dict_by_key_and_passes_one_value_through():
+    assert per_series({"a": 1, "b": 2}, "b") == 2
+    assert per_series({"a": 1}, "missing") is None
+    assert per_series(0.5, "a") == 0.5
+    assert per_series(None, "a") is None

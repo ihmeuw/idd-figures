@@ -69,8 +69,11 @@ class _OpenRectangle(Rectangle):
         self._y_sides = tuple(y_sides)
 
     def get_bbox(self):
-        x_low, x_high = sorted(self.axes.get_xlim())
-        y_low, y_high = sorted(self.axes.get_ylim())
+        axes = self.axes
+        if axes is None:  # not on an Axes: there are no view limits to read
+            return super().get_bbox()
+        x_low, x_high = sorted(axes.get_xlim())
+        y_low, y_high = sorted(axes.get_ylim())
         x0, x1 = self._x_sides
         y0, y1 = self._y_sides
         return Bbox.from_extents(

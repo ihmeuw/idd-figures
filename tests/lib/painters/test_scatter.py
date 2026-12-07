@@ -8,7 +8,7 @@ from matplotlib.colors import Normalize, to_rgba
 
 from idd_figures.lib.colors import category_codes
 from idd_figures.lib.painters.annotations import interval_bars
-from idd_figures.lib.painters.scatter import scatter_panel
+from idd_figures.lib.painters.scatter import _OpenRectangle, scatter_panel
 
 _DF = pd.DataFrame(
     {
@@ -307,3 +307,8 @@ def test_strip_chart_is_a_jittered_scatter_with_a_centre_mark():
     assert np.all(np.abs(np.asarray(dots.get_offsets())[:, 0] - df["slot"]) <= 0.15)
     assert len(marks.get_offsets()) == 2
     plt.close(fig)
+
+
+def test_an_open_rectangle_off_any_axes_keeps_its_own_box():
+    # no Axes, so no view limits to read the open sides from
+    assert _OpenRectangle((None, 1.0), (0.0, None)).get_bbox().extents.tolist() == [0, 0, 1, 1]

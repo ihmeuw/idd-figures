@@ -13,6 +13,7 @@ __all__ = [
     "distinct_colors",
     "legend_handles",
     "ordered_legend",
+    "per_series",
     "size_by_logpop",
     "turn_off_axes",
     "ui_tick_formatter",
@@ -41,6 +42,18 @@ def distinct_colors(ids, *, cmap="tab10"):
     return {k: cols[i] for i, k in enumerate(ids)}
 
 
+def per_series(value, key):
+    """Resolve a per-series style argument: ``dict`` -> ``value.get(key)``, else ``value``.
+
+    Lets a painter's style knob take either one value (applied to every series) or
+    a dict keyed by hue value; a key the dict lacks gives ``None`` (matplotlib's
+    default for that knob).
+    """
+    if isinstance(value, dict):
+        return value.get(key)
+    return value
+
+
 def ordered_legend(ax):
     """Return ``(handles, labels)`` from ``ax`` with duplicate labels removed."""
     handles, labels = ax.get_legend_handles_labels()
@@ -67,7 +80,7 @@ def legend_handles(colors, *, kind="patch", styles=None):
         msg = f"kind must be 'patch', 'line' or 'marker', got {kind!r}"
         raise ValueError(msg)
     styles = styles or {}
-    handles = []
+    handles: list = []  # patches and lines
     for name, color in colors.items():
         extra = dict(styles.get(name, {}))
         if kind == "patch":

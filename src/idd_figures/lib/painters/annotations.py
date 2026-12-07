@@ -87,6 +87,7 @@ def interval_bars(
     linestyle="-",
     alpha=None,
     zorder=1.5,
+    capsize=0,
 ):
     """Draw each row's interval as a segment through its point and return ``ax``.
 
@@ -95,6 +96,8 @@ def interval_bars(
     the row's ``y``, ``yerr`` from ``lo`` to ``hi`` at the row's ``x``. The point
     need not lie inside its interval, so the pair can also be the two ends of a
     dumbbell. ``where`` names a boolean column; only its true rows get a segment.
+    ``capsize`` ends each segment with a cap reaching that many points to either
+    side (0: no caps).
     """
     rows = df if where is None else flagged(df, where)
     style = {
@@ -104,10 +107,22 @@ def interval_bars(
         "alpha": alpha,
         "zorder": zorder,
     }
+    # A cap is the "|" / "_" marker, 2 * capsize points long, at each end of the segment.
+    caps = {
+        "s": (2 * capsize) ** 2,
+        "color": color,
+        "linewidths": linewidth,
+        "alpha": alpha,
+        "zorder": zorder,
+    }
     if xerr is not None:
         ax.hlines(rows[y], rows[xerr[0]], rows[xerr[1]], **style)
+        for end in xerr if capsize else ():
+            ax.scatter(rows[end], rows[y], marker="|", **caps)
     if yerr is not None:
         ax.vlines(rows[x], rows[yerr[0]], rows[yerr[1]], **style)
+        for end in yerr if capsize else ():
+            ax.scatter(rows[x], rows[end], marker="_", **caps)
     return ax
 
 

@@ -38,7 +38,7 @@ def plot_composition(
     fig = plt.figure(figsize=figsize)
     tax = fig.add_axes(_TERNARY_BOX, projection="ternary")
     if ternary_lim is not None:
-        tax.set_ternary_lim(*ternary_lim)
+        tax.set_ternary_lim(*ternary_lim)  # type: ignore[attr-defined]  # mpltern's Axes
     composition_panel(tax, df, components=components, color_col=color_col, **opts)
     if tax.collections:
         cax = fig.add_axes(_CBAR_BOX)

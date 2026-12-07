@@ -4,10 +4,12 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 import pytest
+from matplotlib.collections import PathCollection
 
 from idd_figures.lib.painters.annotations import (
     axes_legend,
     corner_text,
+    interval_bars,
     point_labels,
     reference_lines,
 )
@@ -192,4 +194,32 @@ def test_axes_legend_takes_built_handles():
     handles, labels = legend_handles({"north": "C0", "south": "C1"})
     axes_legend(ax, loc="lower right", handles=handles, labels=labels)
     assert [t.get_text() for t in ax.get_legend().get_texts()] == ["north", "south"]
+    plt.close(fig)
+
+
+def test_interval_caps_mark_both_ends_in_points():
+    df = pd.DataFrame({"x": [1.0, 2.0], "y": [5.0, 6.0], "lo": [0.5, 1.5], "hi": [1.5, 2.5]})
+    fig, ax = plt.subplots()
+    interval_bars(ax, df, x="x", y="y", xerr=("lo", "hi"), capsize=3, color="red", linewidth=1.5)
+    caps = [c for c in ax.collections if isinstance(c, PathCollection)]
+    assert [c.get_offsets().tolist() for c in caps] == [
+        [[0.5, 5.0], [1.5, 6.0]],
+        [[1.5, 5.0], [2.5, 6.0]],
+    ]
+    assert all(c.get_sizes().tolist() == [36.0] for c in caps)  # (2 * capsize) ** 2
+    assert all(c.get_linewidths().tolist() == [1.5] for c in caps)
+    plt.close(fig)
+
+    fig, ax = plt.subplots()
+    interval_bars(ax, df, x="x", y="y", yerr=("lo", "hi"), capsize=3)
+    caps = [c for c in ax.collections if isinstance(c, PathCollection)]
+    assert [c.get_offsets().tolist() for c in caps] == [
+        [[1.0, 0.5], [2.0, 1.5]],
+        [[1.0, 1.5], [2.0, 2.5]],
+    ]
+    plt.close(fig)
+
+    fig, ax = plt.subplots()
+    interval_bars(ax, df, x="x", y="y", xerr=("lo", "hi"))
+    assert not [c for c in ax.collections if isinstance(c, PathCollection)]  # none by default
     plt.close(fig)

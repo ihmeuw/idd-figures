@@ -17,19 +17,9 @@ import numpy as np
 from matplotlib.collections import LineCollection
 
 from idd_figures.lib.numbers import resolve_scale
+from idd_figures.lib.style import per_series
 
 __all__ = ["lines_panel", "plot_lines"]
-
-
-def _per(value, key):
-    """Resolve a per-series style arg: ``dict`` -> ``value[key]``, else ``value``.
-
-    Lets every style knob accept either one value (applied to all series) or a dict
-    keyed by hue value.
-    """
-    if isinstance(value, dict):
-        return value.get(key)
-    return value
 
 
 def _band_step(drawstyle):
@@ -84,8 +74,8 @@ def _value_coloured_lines(ax, series, *, x, value, scale, color_col, color_by, s
             piece_values = distinct if len(distinct) else [np.nan]
         segments.extend(pieces)
         values.extend(piece_values)
-        widths.extend([_per(style["lw"], key)] * len(pieces))
-        dashes.extend([_per(style["linestyle"], key) or "-"] * len(pieces))
+        widths.extend([per_series(style["lw"], key)] * len(pieces))
+        dashes.extend([per_series(style["linestyle"], key) or "-"] * len(pieces))
     collection = LineCollection(
         segments,
         cmap=style["cmap"],
@@ -202,10 +192,10 @@ def lines_panel(
         series = []
 
     for s, g in series:
-        color = _per(colors, s)
+        color = per_series(colors, s)
         lab = labels.get(s, s) if isinstance(labels, dict) else labels
-        line_zorder = _per(zorder, s)
-        style = _per(drawstyle, s)
+        line_zorder = per_series(zorder, s)
+        style = per_series(drawstyle, s)
         # A z-order is passed only when one is given: zorder=None is NOT matplotlib's
         # default for a band (fill_between(zorder=None) draws it at 0, the default is 1).
         line_level = {} if line_zorder is None else {"zorder": line_zorder}
@@ -215,8 +205,8 @@ def lines_panel(
                 g[x],
                 g[lo] * scale,
                 g[hi] * scale,
-                color=_per(band_color, s) or color,
-                alpha=_per(band_alpha, s),
+                color=per_series(band_color, s) or color,
+                alpha=per_series(band_alpha, s),
                 lw=0,
                 step=_band_step(style),
                 **band_level,
@@ -225,11 +215,11 @@ def lines_panel(
             g[x],
             g[value] * scale,
             color=color,
-            lw=_per(lw, s),
-            linestyle=_per(linestyle, s) or "-",
-            alpha=_per(alpha, s),
-            marker=_per(marker, s),
-            markersize=_per(markersize, s),
+            lw=per_series(lw, s),
+            linestyle=per_series(linestyle, s) or "-",
+            alpha=per_series(alpha, s),
+            marker=per_series(marker, s),
+            markersize=per_series(markersize, s),
             drawstyle=style or "default",
             label=lab,
             **line_level,
