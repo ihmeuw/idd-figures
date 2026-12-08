@@ -7,6 +7,11 @@ verdicts: A credible and all three solid -> green light for step 1. Any red flag
   not the vocabulary.
 ---
 
+> **Superseded 2026-12-07, never delivered.** Bobby decided that the idd-figures session ports
+> idd-lsae-hdi's figure functions itself (idd-figures `.claude/DECISIONS.md`, 2026-12-07). This
+> file describes the library before the painter fixes of that evening (tick style, limits,
+> text and intervals as separate calls). Kept for the record; `ledger.md` is current.
+
 # Grading key, round 2
 
 Their record on this exchange: the first note asked for painters that were compositions of

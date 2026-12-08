@@ -8,6 +8,11 @@ gate: section 2 is answered and Bobby has said the answers passed BEFORE any fil
   idd-lsae-hdi changes
 ---
 
+> **Superseded 2026-12-07, never delivered.** Bobby decided that the idd-figures session ports
+> idd-lsae-hdi's figure functions itself (idd-figures `.claude/DECISIONS.md`, 2026-12-07). This
+> file describes the library before the painter fixes of that evening (tick style, limits,
+> text and intervals as separate calls). Kept for the record; `ledger.md` is current.
+
 # idd-lsae-hdi on idd-figures, round 2: work order
 
 Your two notes of 2026-12-07 asked idd-figures for painters and painter options. Bobby
