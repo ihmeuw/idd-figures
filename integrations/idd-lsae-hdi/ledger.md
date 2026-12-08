@@ -209,10 +209,12 @@ because they are what their working page does; rounding is `decimals`, off by de
 | A figure whose size is found by measuring what was drawn | `layouts/grids.py`: `_fit_to_content`, `_legend_rows`, `_clear_title` | DECISIONS 2026-08-02 ("No automatic anything") and 2026-07-01 (explicit GridSpec; no `tight_layout`, `constrained_layout` or `bbox_inches="tight"`): growing the figure from measured tight bounding boxes is the same mechanism under another name. Sizes and bands are declared. (Claude's reading of the two entries; Bobby's to overrule.) |
 
 Exceptions left in place here, all of them behavior that existed at 50470f9:
-`range_bars_panel` (names its ticks upright at 8 points, sets its limits, and with
-`relative=True` a log2 y axis); `beeswarm_panel` (sets the limits and the category ticks: the
-placement needs the limits fixed before it runs); `scatter_panel(ref_lines=, shade=)`;
-`lines_panel` (sets the x margin unless `x_margin=None`); `composition_panel(normalize=)`.
+`beeswarm_panel` (sets the limits and the category ticks: the placement needs the limits
+fixed before it runs); `scatter_panel(ref_lines=, shade=)`; `lines_panel` (sets the x margin
+unless `x_margin=None`); `composition_panel(normalize=)`. `range_bars_panel` was on this
+list until 2026-12-08: it ranked its groups, named its ticks upright at 8 points, set its
+limits and, with `relative=True`, divided by the group's mean on a log2 y axis. It does
+none of that now (2161147, 650e667); its caller does.
 `histogram_panel` and `hexbin_panel` count rows into bins, which is how those marks are built
 (Claude's reading; Bobby has not ruled on it). `composition_arrows_panel` scales each triple
 to the Axes' `ternary_sum` because the ternary Axes does that to every point it is given: an
