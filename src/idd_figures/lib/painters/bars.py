@@ -248,6 +248,7 @@ def range_bars_panel(
     *,
     group_col,
     years,
+    group_order=None,
     color_by=None,
     colors=None,
     relative=False,
@@ -268,7 +269,16 @@ def range_bars_panel(
     dot_alpha=0.15,
     ylabel=None,
 ):
-    """Draw ranked range bars onto ``ax`` and return ``ax``.
+    """Draw a pair of range bars per group onto ``ax`` and return ``ax``.
+
+    ``stats_df`` is long: one row per group and ``pair_col`` value with ``lo``,
+    ``hi``, ``med`` and ``mean``. The groups run left to right in ``group_order``
+    (their first appearance in the rows when None; a group not listed is not
+    drawn). The painter ranks nothing: a caller who wants the groups by their
+    median, or by region and then by size within a region, sorts ``stats_df``
+    that way or passes the order. ``color_by`` names a column that is constant
+    within a group; ``colors`` maps its values to the colour of the group's
+    second bar, so the groups of one region share a colour.
 
     ``years`` is the ``(start, end)`` pair of values of ``pair_col`` (the column
     that tells a group's two bars apart; years by default, any two-level column
@@ -292,7 +302,12 @@ def range_bars_panel(
     if meta_cols:
         meta = stats_df.drop_duplicates(group_col).set_index(group_col)[meta_cols]
         wide = wide.join(meta)
-    wide = wide.sort_values(f"med_{y1}")
+    order = level_order(stats_df[group_col], group_order)
+    unknown = [group for group in order if group not in wide.index]
+    if unknown:
+        msg = f"group_order names groups that stats_df has no rows for: {unknown}"
+        raise ValueError(msg)
+    wide = wide.reindex(order)
 
     x = np.arange(len(wide))
     off = bar_width / 2 + 0.02 if pair_offset is None else pair_offset

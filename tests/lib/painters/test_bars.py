@@ -35,7 +35,57 @@ def test_pair_col_names_the_column_that_tells_the_two_bars_apart():
     assert out is ax
     # two groups x two bars: one range line each (plus none for the absolute form)
     assert len(ax.lines) == 4
-    assert [t.get_text() for t in ax.get_xticklabels()] == ["1", "2"]  # ordered by treated median
+    assert [t.get_text() for t in ax.get_xticklabels()] == ["1", "2"]  # as the rows list them
+    plt.close(fig)
+
+
+def test_the_groups_run_in_the_rows_order_and_nothing_is_ranked():
+    # group 2 has the larger treated median (6 against 3): listed first, it is drawn first
+    fig, ax = plt.subplots()
+    range_bars_panel(ax, _STATS.iloc[::-1], **_KW)
+    assert [t.get_text() for t in ax.get_xticklabels()] == ["2", "1"]
+    plt.close(fig)
+
+
+def test_group_order_orders_the_groups_leaves_out_the_unlisted_and_refuses_the_unknown():
+    fig, ax = plt.subplots()
+    range_bars_panel(ax, _STATS, group_order=[2, 1], **_KW)
+    assert [t.get_text() for t in ax.get_xticklabels()] == ["2", "1"]
+    plt.close(fig)
+    fig, ax = plt.subplots()
+    range_bars_panel(ax, _STATS, group_order=[2], **_KW)
+    assert [t.get_text() for t in ax.get_xticklabels()] == ["2"]
+    assert len(ax.lines) == 2  # one group's two range lines
+    with pytest.raises(ValueError, match=r"no rows for: \[7\]"):
+        range_bars_panel(ax, _STATS, group_order=[2, 7], **_KW)
+    plt.close(fig)
+
+
+def test_a_caller_sorts_by_region_then_size_and_color_by_colours_each_region():
+    stats = pd.DataFrame(
+        {
+            "gid": [1, 1, 2, 2, 3, 3],
+            "arm": ["control", "treated"] * 3,
+            "lo": 1.0,
+            "hi": 9.0,
+            "med": [2.0, 5.0, 2.0, 7.0, 2.0, 3.0],
+            "mean": 4.0,
+            "region": ["south", "south", "north", "north", "south", "south"],
+        }
+    )
+    end = stats[stats["arm"] == "treated"].sort_values(["region", "med"], ascending=[True, False])
+    fig, ax = plt.subplots()
+    range_bars_panel(
+        ax,
+        stats,
+        group_order=end["gid"].tolist(),
+        color_by="region",
+        colors={"north": "red", "south": "blue"},
+        **_KW,
+    )
+    assert [t.get_text() for t in ax.get_xticklabels()] == ["2", "1", "3"]  # north, then south
+    treated = [line.get_color() for line in ax.lines[1::2]]  # each group's second bar
+    assert treated == ["red", "blue", "blue"]
     plt.close(fig)
 
 

@@ -219,9 +219,12 @@ def exemplar_range_bars_two_panel(stats_df=None, values_df=None):
     """Two-panel dispersion: absolute range bars (top) + log2 relative (bottom)."""
     if stats_df is None:
         stats_df, values_df = ed.make_dispersion_stats()
+    # the painter draws the groups as the rows list them: ranking is the caller's
+    ranked = stats_df[stats_df["year_id"] == 2023].sort_values("med")["A0_location_id"]
     common = {
         "group_col": "A0_location_id",
         "years": (2000, 2023),
+        "group_order": ranked.tolist(),
         "color_by": "super_region_name",
         "colors": SR_COLORS,
     }
