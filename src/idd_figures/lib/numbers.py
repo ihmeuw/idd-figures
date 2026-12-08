@@ -121,8 +121,9 @@ def count_scale(max_value, *, scale=2, allow_nonstandard_units=False, override_m
 def shared_scale(values, *, scale=2, allow_nonstandard_units=False):
     """One ``(multiplier, suffix)`` for a whole set of values (NaN-safe).
 
-    Compute once in a layout and pass it to every panel that shares an axis so
-    the panels agree on units. ``values`` may be any array-like / DataFrame.
+    Compute once in a figure function and multiply the value columns of every
+    panel that shares an axis by it, so the panels agree on units (the suffix
+    goes on the axis label). ``values`` may be any array-like / DataFrame.
     """
     arr = np.asarray(values, dtype="float64")
     m = float(np.nanmax(np.abs(arr))) if arr.size else 0.0
@@ -132,9 +133,10 @@ def shared_scale(values, *, scale=2, allow_nonstandard_units=False):
 
 
 def resolve_scale(value_scale, values):
-    """Resolve a painter's ``value_scale`` argument to ``(multiplier, suffix)``.
+    """Resolve a ``value_scale`` setting to ``(multiplier, suffix)``.
 
-    ``value_scale`` may be:
+    A caller multiplies its value columns by the multiplier and appends the
+    suffix to the axis label; no painter takes it. ``value_scale`` may be:
       * ``None`` / ``1`` -> no scaling, ``(1.0, "")``;
       * ``"auto"`` -> computed from ``values`` via :func:`shared_scale`;
       * a ``(multiplier, suffix)`` tuple -> used verbatim (a layout's shared scale);

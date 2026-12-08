@@ -5,7 +5,7 @@ import pytest
 
 from idd_figures.lib import example_data as ed
 from idd_figures.lib.painters.bars import range_bars_panel
-from idd_figures.lib.painters.lines import lines_panel
+from idd_figures.lib.painters.lines import lines_panel, plot_lines
 from idd_figures.lib.painters.scatter import scatter_panel
 from idd_figures.lib.painters.trajectory import trajectory_panel
 
@@ -19,14 +19,16 @@ def test_lines_draws_and_returns_ax():
     plt.close(fig)
 
 
-def test_lines_value_scale_suffix_on_ylabel():
+def test_plot_lines_sets_the_title_and_the_x_margin_the_painter_leaves_alone():
     df = ed.make_timeseries_df(n_series=1)
-    fig, ax = plt.subplots()
-    lines_panel(
-        ax, df, x="year_id", value="value", ylabel="count", value_scale=(1e-3, " (in 1,000s)")
-    )
-    assert ax.get_ylabel() == "count (in 1,000s)"
-    plt.close(fig)
+    ax = plot_lines(df, x="year_id", value="value", title="t")
+    assert ax.get_title() == "t"
+    assert ax.margins()[0] == 0.01
+    _, own = plt.subplots()
+    own.margins(x=0.2)
+    assert plot_lines(df, ax=own, x="year_id", value="value", x_margin=None) is own
+    assert own.margins()[0] == 0.2
+    plt.close("all")
 
 
 def test_lines_style_overrides():

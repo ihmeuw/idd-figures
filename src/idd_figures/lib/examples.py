@@ -27,7 +27,9 @@ from idd_figures.lib.painters.trajectory import plot_trajectory
 from idd_figures.lib.style import distinct_colors, size_by_logpop
 
 __all__ = [
+    "FORECAST_ANCHOR",
     "FORECAST_LINES",
+    "FORECAST_X_MARGIN",
     "SR_COLORS",
     "SSP_COLORS",
     "SSP_ORDER",
@@ -49,7 +51,7 @@ __all__ = [
 SSP_COLORS = {"observed": "black", "ssp126": "#2c7fb8", "ssp245": "#d95f0e", "ssp585": "#b30000"}
 SSP_ORDER = ["ssp126", "ssp245", "ssp585", "observed"]
 
-#: A good exemplar line-config dict: bind the forecast columns/palette/anchor once
+#: A good exemplar line-config dict: bind the forecast columns/palette once
 #: and splat it into every ``lines_panel`` call (``**FORECAST_LINES``).
 FORECAST_LINES = {
     "x": "year_id",
@@ -59,8 +61,12 @@ FORECAST_LINES = {
     "hue": "series",
     "hue_order": SSP_ORDER,
     "colors": SSP_COLORS,
-    "anchor": 2023,
 }
+#: The line at the last observed year (``reference_lines`` arguments), drawn over
+#: the series as a second layer of each forecast panel.
+FORECAST_ANCHOR = {"v": 2023, "color": "grey", "linestyle": ":", "linewidth": 0.8, "zorder": 2}
+#: The x margin of a forecast panel, set by the figure function on each Axes.
+FORECAST_X_MARGIN = 0.01
 
 SR_COLORS = {
     "Sub-Saharan Africa": "#2C7FB8",
@@ -73,6 +79,34 @@ SR_COLORS = {
 def _forecast_legend():
     handles = [Line2D([0], [0], color=SSP_COLORS[s], lw=2, label=s) for s in SSP_ORDER]
     return handles, [h.get_label() for h in handles]
+
+
+def _forecast_layers(*, show_ci):
+    """A forecast panel's two painter calls: the series, then the anchor line."""
+    return [
+        (lines_panel, {**FORECAST_LINES, "show_ci": show_ci}),
+        (reference_lines, FORECAST_ANCHOR),
+    ]
+
+
+def _in_units(d, scale):
+    """``d`` with its forecast columns in the units of ``scale``.
+
+    ``scale`` is a ``(multiplier, suffix)`` from ``shared_scale`` (None: as they
+    are). The painter draws the values it is given, so the figure function
+    multiplies them; the suffix would go on the axis label.
+    """
+    if scale is None:
+        return d
+    multiplier, _suffix = scale
+    return d.assign(**{name: d[name] * multiplier for name in ("mid", "lo", "hi")})
+
+
+def _set_x_margin(fig):
+    """Set the forecast x margin on every Axes of ``fig`` that holds lines."""
+    for ax in fig.axes:
+        if ax.lines:
+            ax.margins(x=FORECAST_X_MARGIN)
 
 
 # ── reference builders ───────────────────────────────────────────────────────
@@ -100,17 +134,19 @@ def exemplar_forecast_superregion_facet(panel_data=None, *, measure="mort", metr
     groups = [g for g in sorted(panel_data["group"].unique()) if g != "Global"]
     d = panel_slice(panel_data, {"measure": measure, "metric": metric, "group": groups})
     vscale = shared_scale(d[["mid", "hi"]]) if metric == "count" else None
-    return facet_grid(
-        d,
-        lines_panel,
+    fig = facet_grid(
+        _in_units(d, vscale),
+        layers_panel,
         col="group",
         ncol=3,
         sharey=True,
-        panel_kwargs={**FORECAST_LINES, "value_scale": vscale, "show_ci": False},
+        panel_kwargs={"layers": _forecast_layers(show_ci=False)},
         titles=lambda info: info["group"],
         figsize=(13, 6),
         suptitle=f"made-up forecast — {measure}/{metric}",
     )
+    _set_x_margin(fig)
+    return fig
 
 
 def exemplar_forecast_all_plus_each(
@@ -120,11 +156,12 @@ def exemplar_forecast_all_plus_each(
     panel_data = ed.make_forecast_panel_df() if panel_data is None else panel_data
     base = panel_slice(panel_data, {"group": group, "measure": measure, "metric": metric})
     vscale = shared_scale(base[["mid", "hi"]]) if metric == "count" else None
+    base = _in_units(base, vscale)
     ssps = ["ssp126", "ssp245", "ssp585"]
     cells = [
         cell(
             (0, 0),
-            paint(lines_panel, base, **FORECAST_LINES, value_scale=vscale, show_ci=False),
+            paint(layers_panel, base, layers=_forecast_layers(show_ci=False)),
             name="all",
             title="All SSPs",
         )
@@ -135,7 +172,7 @@ def exemplar_forecast_all_plus_each(
         cells.append(
             cell(
                 (i, j),
-                paint(lines_panel, sub, **FORECAST_LINES, value_scale=vscale, show_ci=True),
+                paint(layers_panel, sub, layers=_forecast_layers(show_ci=True)),
                 title=s,
                 sharex="all",
                 sharey="all",
@@ -143,6 +180,7 @@ def exemplar_forecast_all_plus_each(
         )
     spec = grid((2, 2), cells, wspace=0.18, hspace=0.3)
     fig = panel_grid(spec, figsize=(12, 8))
+    _set_x_margin(fig)
     fig.suptitle(f"{group} — {measure}/{metric}")
     return fig
 
@@ -283,11 +321,11 @@ def exemplar_nested_grid(panel_data=None, *, figsize=(12, 11)):
             inner = []
             for r, metric in enumerate(["count", "rate"]):
                 d = panel_slice(panel_data, {"group": g, "measure": measure, "metric": metric})
-                vs = cscale if metric == "count" else None
+                d = _in_units(d, cscale if metric == "count" else None)
                 inner.append(
                     cell(
                         (r, 0),
-                        paint(lines_panel, d, **FORECAST_LINES, value_scale=vs, show_ci=False),
+                        paint(layers_panel, d, layers=_forecast_layers(show_ci=False)),
                         name=(count_name if metric == "count" else None),
                         sharex=(count_name if metric == "rate" else None),
                     )
@@ -304,7 +342,9 @@ def exemplar_nested_grid(panel_data=None, *, figsize=(12, 11)):
         wspace=0.18,
         hspace=0.25,
     )
-    return panel_grid(spec, figsize=figsize)
+    fig = panel_grid(spec, figsize=figsize)
+    _set_x_margin(fig)
+    return fig
 
 
 def exemplar_composition(df=None):

@@ -1,9 +1,12 @@
 """General line / time-series painter (the canonical atom) + standalone layout.
 
-Draws one or more lines over an ordered x, with an optional [lo, hi] band and an
-optional anchor vline. Reusable for any "series of <something> over an ordered
-axis" figure. Domain enters only through column names, colours, and labels — all
-parameters. Never makes a Figure, never saves; sets only its own axis labels.
+Draws one or more lines over an ordered x, with an optional [lo, hi] band.
+Reusable for any "series of <something> over an ordered axis" figure. Domain
+enters only through column names, colours, and labels — all parameters. Never
+makes a Figure, never saves; sets only its own axis labels. The values are
+drawn as given and the painter sets no margin: a unit multiplier
+(``numbers.shared_scale``) is applied to the columns by the caller, a vertical
+reference line is ``reference_lines``, and the x margin is ``ax.margins``.
 
 Per-mark appearance (colour, width, style, transparency, markers, band colour) is
 a *painter* concern and lives here; fonts, ticks, rounding, titles, and placement
@@ -17,7 +20,6 @@ import numpy as np
 from matplotlib.collections import LineCollection
 
 from idd_figures.lib.frames import level_order
-from idd_figures.lib.numbers import resolve_scale
 from idd_figures.lib.style import per_series
 
 __all__ = ["lines_panel", "plot_lines"]
@@ -45,7 +47,7 @@ def _refuse_with_color_col(options):
         raise ValueError(msg)
 
 
-def _value_coloured_lines(ax, series, *, x, value, scale, color_col, color_by, style):
+def _value_coloured_lines(ax, series, *, x, value, color_col, color_by, style):
     """Every series as one ``LineCollection`` coloured through ``cmap`` and ``norm``."""
     if color_by not in ("series", "segment"):
         msg = f"color_by must be 'series' or 'segment', got {color_by!r}"
@@ -57,7 +59,7 @@ def _value_coloured_lines(ax, series, *, x, value, scale, color_col, color_by, s
     segments, values, widths, dashes = [], [], [], []
     for key, g in series:
         points = np.column_stack(
-            [g[x].to_numpy(dtype="float64"), g[value].to_numpy(dtype="float64") * scale]
+            [g[x].to_numpy(dtype="float64"), g[value].to_numpy(dtype="float64")]
         )
         tones = g[color_col].to_numpy(dtype="float64")
         if color_by == "segment":
@@ -103,10 +105,8 @@ def lines_panel(
     hue_order=None,
     colors=None,
     labels=None,
-    value_scale=None,
     ylabel=None,
     xlabel=None,
-    anchor=None,
     show_ci=True,
     lw=1.7,
     linestyle=None,
@@ -118,7 +118,6 @@ def lines_panel(
     sort=True,
     drawstyle=None,
     zorder=None,
-    x_margin=0.01,
     color_col=None,
     cmap="viridis",
     norm=None,
@@ -129,8 +128,7 @@ def lines_panel(
     ``df`` is tidy rows for one panel. With ``hue`` set, one line is drawn per
     value of that column, in ``hue_order`` (their first appearance in the rows when
     None); ``colors`` / ``labels`` are
-    dicts keyed by hue value. ``value_scale`` (see :func:`numbers.resolve_scale`)
-    multiplies plotted values and appends a unit suffix to ``ylabel``.
+    dicts keyed by hue value. The values are drawn as given.
 
     Per-mark appearance knobs — ``colors``, ``lw``, ``linestyle``, ``alpha``,
     ``marker``, ``markersize``, ``band_color``, ``band_alpha``, ``drawstyle``,
@@ -140,7 +138,6 @@ def lines_panel(
     steps with it). A series' band sits one z-order level under its line.
 
     ``sort=False`` draws each series in the rows' order instead of by ``x``.
-    ``x_margin`` is the x margin set on the axes; ``None`` leaves it alone.
 
     ``color_col`` colours the lines by a value through ``cmap`` and ``norm``
     instead of by series: with ``color_by="series"`` each series is one colour
@@ -164,7 +161,6 @@ def lines_panel(
         )
     colors = colors if colors is not None else {}
     labels = labels or {}
-    scale, suffix = resolve_scale(value_scale, df[value])
 
     if hue is None:
         series = [(None, df)]
@@ -178,7 +174,6 @@ def lines_panel(
             series,
             x=x,
             value=value,
-            scale=scale,
             color_col=color_col,
             color_by=color_by,
             style={
@@ -204,8 +199,8 @@ def lines_panel(
         if show_ci and lo and hi and g[lo].notna().any():
             ax.fill_between(
                 g[x],
-                g[lo] * scale,
-                g[hi] * scale,
+                g[lo],
+                g[hi],
                 color=per_series(band_color, s) or color,
                 alpha=per_series(band_alpha, s),
                 lw=0,
@@ -214,7 +209,7 @@ def lines_panel(
             )
         ax.plot(
             g[x],
-            g[value] * scale,
+            g[value],
             color=color,
             lw=per_series(lw, s),
             linestyle=per_series(linestyle, s) or "-",
@@ -226,23 +221,25 @@ def lines_panel(
             **line_level,
         )
 
-    if anchor is not None:
-        ax.axvline(anchor, color="grey", ls=":", lw=0.8)
-    if x_margin is not None:
-        ax.margins(x=x_margin)
     if xlabel is not None:
         ax.set_xlabel(xlabel)
     if ylabel is not None:
-        ax.set_ylabel(ylabel + suffix)
+        ax.set_ylabel(ylabel)
     return ax
 
 
-def plot_lines(df, *, ax=None, figsize=(8, 5), title=None, **opts):
-    """Standalone one-painter layout. Returns the Axes (so it also works as a
-    painter when an ``ax`` is supplied). The caller owns IO."""
+def plot_lines(df, *, ax=None, figsize=(8, 5), title=None, x_margin=0.01, **opts):
+    """A line figure of one panel; returns the Axes. The caller owns IO.
+
+    Makes the Axes (unless ``ax`` is given), calls ``lines_panel`` with ``opts``
+    and, as the figure function, sets what the painter does not: the ``title``
+    and the x margin (``x_margin``; None leaves the Axes' margin alone).
+    """
     if ax is None:
         _, ax = plt.subplots(figsize=figsize)
     lines_panel(ax, df, **opts)
+    if x_margin is not None:
+        ax.margins(x=x_margin)
     if title is not None:
         ax.set_title(title)
     return ax

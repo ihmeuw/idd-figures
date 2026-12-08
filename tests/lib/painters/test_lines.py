@@ -30,7 +30,7 @@ def test_defaults_are_unchanged_by_the_new_options():
     assert line.get_drawstyle() == "default"
     assert line.get_zorder() == 2
     assert ax.collections[0].get_zorder() == 1  # the band, under the line
-    assert ax.margins() == (0.01, 0.05)
+    assert ax.margins() == (0.05, 0.05)  # matplotlib's: the painter sets none
     plt.close(fig)
 
 
@@ -61,13 +61,20 @@ def test_zorder_per_series_puts_each_band_one_level_under_its_line():
     plt.close(fig)
 
 
-def test_x_margin_none_leaves_the_axes_margin_alone():
+def test_the_painter_leaves_the_x_margin_alone():
     fig, ax = plt.subplots()
     ax.margins(x=0.2)
-    lines_panel(ax, _DF, hue="series", x_margin=None)
+    lines_panel(ax, _DF, hue="series")
     assert ax.margins()[0] == 0.2
-    lines_panel(ax, _DF, hue="series", x_margin=0.0)
-    assert ax.margins()[0] == 0.0
+    plt.close(fig)
+
+
+@pytest.mark.parametrize("gone", [{"x_margin": 0.0}, {"value_scale": (0.1, "")}, {"anchor": 2.0}])
+def test_the_margin_the_unit_multiplier_and_the_anchor_line_are_not_options(gone):
+    # the caller's: ax.margins, the columns times numbers.shared_scale, reference_lines
+    fig, ax = plt.subplots()
+    with pytest.raises(TypeError, match=next(iter(gone))):
+        lines_panel(ax, _DF, hue="series", **gone)
     plt.close(fig)
 
 
@@ -109,10 +116,14 @@ def test_color_col_by_series_refuses_a_column_that_varies_within_a_series():
     plt.close(fig)
 
 
-def test_color_col_applies_the_value_scale():
-    fig, ax = plt.subplots()
-    lines_panel(ax, _DF, hue="series", color_col="level", value_scale=(0.1, ""))
-    assert ax.dataLim.y1 == pytest.approx(3.0)
+def test_the_values_are_drawn_as_given_with_and_without_color_col():
+    fig, (plain, coloured) = plt.subplots(1, 2)
+    lines_panel(plain, _DF, hue="series", ylabel="count")
+    lines_panel(coloured, _DF, hue="series", color_col="level")
+    assert plain.lines[0].get_ydata().tolist() == [10.0, 20.0, 30.0]
+    assert len(plain.lines) == 2  # the two series, and no line of the painter's own
+    assert plain.get_ylabel() == "count"  # as given: no unit is appended
+    assert coloured.dataLim.y1 == pytest.approx(30.0)
     plt.close(fig)
 
 
