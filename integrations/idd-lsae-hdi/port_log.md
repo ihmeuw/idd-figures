@@ -1,0 +1,424 @@
+---
+kind: port log
+repo: idd-lsae-hdi
+date: 2026-12-07
+by: the idd-figures session, in idd-lsae-hdi's tree, on Bobby's blanket of 2026-12-07
+start: idd-lsae-hdi 78cad23 (lock on idd-figures c0b6c18; figure code unchanged from 0e3bcb1)
+---
+
+# Port of idd-lsae-hdi's figure functions onto idd-figures
+
+The ledger (`ledger.md`) says what replaces what. This file records what was done to their
+tree, module by module, and what each change does to a figure and to a call.
+
+## The recipe
+
+The three roles (Bobby, 2026-12-07): the painter is handed an Axes and draws marks; the
+layout makes the Axes (position, size, projection, sharing, title, scale); the caller
+prepares the values, styles ticks, sets limits and margins, and saves.
+
+Their one-axes figure types (`name(ax, frame, *, options)`) stay, as wrappers: each prepares
+its values and calls idd-figures' painters and annotation painters on the Axes it is given.
+A wrapper holds no drawing call of its own (`ax.bar`, `ax.plot`, `ax.text`, `ax.scatter`);
+it may name ticks, set limits and margins. What leaves every wrapper:
+
+| Option | Where it goes |
+|---|---|
+| `title=` | the layout: `title=` (figure band), `titles=` / a cell's `title` (panel) |
+| `logx=`, `logy=` | the layout: `xscale=` / `yscale=` on the cell or on `facets` |
+| `colorbar=` (a bar drawn with `fig.colorbar(ax=ax)`) | the layout: `colorbar=colorbar(ScalarMappable(norm=norm, cmap=cmap), label=...)` on the `norm` object the wrapper is called with |
+| `legend=True` (matplotlib's automatic place) | `legend=` is None (no legend), the name of a place, or `axes_legend` arguments with `loc`; a legend for several panels is the layout's `legend=` row |
+| `ref_lines` keys `ls`, `lw` | idd-figures' names: `linestyle`, `linewidth` |
+
+New in their tree:
+
+- `lib/figures/layout.py`: `facets` and `one_panel`, which only fill in arguments of
+  idd-figures' `facet_grid` and `banded_grid` (facets in the order of first appearance, outer
+  tick labels, their margins and font sizes), and `legend_band` (the legend row's height from
+  its number of rows). It computes no position and measures nothing. It replaces the
+  measuring `facets` of `layouts/grids.py`; panels are named `"{i}_{j}"`, not
+  `"panel:{i}_{j}"`.
+- `lib/figures/helpers.py`: `panel_legend` (over `axes_legend`), `reference_line_sets` (one
+  `reference_lines` call per style), `extremes_mask` (moved; it selects rows), and
+  `legend_options` (a type's `legend=` argument over the type's defaults; None stays None).
+- `lib/figures/layout.py`, added with `levels.py`: `titled(body, figsize=, title=,
+  margins_in=)` for a composite figure of a declared size with the house title band and
+  margins (it fills in `banded_grid`), and `text_inches(texts, fontsize)`, the room the
+  longest of some names needs from its character count (0.6 em per character), for a
+  `margins_in` that depends on the names. `facets(row=...)` with no `col` stacks the panels
+  in one column (`facet_grid` alone wraps a single facet variable into `ncol` columns).
+
+Not kept from `layouts/grids.py`: `_fit_to_content`, `_legend_rows`, `_clear_title` (a figure
+that grows by what was drawn). A figure whose content needs more room than a margin or a
+band has now says so: `margins_in=`, `legend_per_row=` / `legend_entry_in=`, `headroom=`,
+`colorbar_w=`.
+
+## How "same content" is checked
+
+Most figure sizes change (nothing grows to fit), so pixels cannot be compared for them; the
+figures that keep their size (the maps, the schematic) are compared by pixel as well
+(`compare_png.py` in the scratch label). Their step-7
+driver (140 cases over the 35 figure types) was copied to the port's scratch label on their
+output node and given a content record per case: for every Axes, each artist's data (count,
+digest, min, max, sum), colors, widths, z-orders, texts, tick labels, limits, scales, the
+legend's entries and corner; plus how far anything is drawn past the figure's edge. The
+baseline records come from an export of their source at 78cad23 and the unchanged driver
+(the pictures drawn with them are pixel-identical to the first baseline, 138 of 138). A
+ported case is SAME when every Axes record matches one of the baseline; band text positions
+and artist order within an Axes are not compared.
+
+Where the baseline drew a legend inside a panel at matplotlib's automatic place, the driver
+case now passes the corner the baseline shows.
+
+From `levels.py` on, a record also holds `marks`: every dot of the scatter layers (x, y,
+face, edge, size, line width, z-order), the same without x, and every straight segment
+(ends, color, width, z-order), each as a multiset. Two Axes with the same marks split into
+different layers, or drawn by a different artist (a 2-point line and a segment of a
+`LineCollection`), compare equal there. The comparison prints it per Axes.
+
+## Modules
+
+| Module | Types | Commit (idd-lsae-hdi) | Driver cases | Content |
+|---|---|---|---|---|
+| `loss.py` | 29 waterfall, 30 hexbin | 0768be3 | 6 | 6 same |
+| `compare.py` (+ the two ECDF figures of `ihdi_compare.py`) | 8 ECDF, 21 grouped bars | 224235f | 7 | 7 same |
+| `levels.py` (+ the time series and agreement heatmap of `ihdi_compare.py`) | 10, 11, 13, 20, 23, 24, 25, 26, 27, 28, 31, 32 | 929746a | 52 | 21 same; 31 differ as listed under levels.py; 0 past the edge |
+| `spec_histograms.py` | 6 histogram, 7 and 33 its two figures | 9b42b57 | 12 | 12 differ in the artist only (bars to one step shape); edges and heights of all 85 layers equal to 1e-14 |
+| `scatter.py` | 14 quadrant scatter, 9 scatter matrix (and 5, which calls 14) | 76dba09 | 10 | 3 same; 7 differ in artist kind only (open-sided shade, step histograms); dots, limits and legends equal |
+| `timeseries.py` | 12 composition time series | 64bdd62 | 4 | 4 differ in artist bookkeeping only; band polygons, lines, colors, limits and panel positions equal (dump) |
+| `dispersion.py` | 15 paths, 16 AID grid, 22 range bars | a8b51fa | 11 | 9 same; 2 (type 22 at the default pair offset) differ in the mean tick's width only |
+| `composition.py` | 18 triangle of shares, 19 trajectory arrows | cfd9788 | 9 | every form is now on a ternary Axes, so the records cannot be compared; a dump mapped to one plane agrees in all 9: dots, colors, edges, markers, arrows, labeled rows, off-frame note |
+| `maps.py`, `spec_maps.py`, `linked.py` (`transform_anatomy.py` needed no edit) | 1 choropleth, 2 and 3 spec maps, 4 anatomy, 5 and 34 linked | eadfe8e | 28 | pixels: 23 identical to the baseline; 1 (the hatched map) has the layout's frame; 1 (type 34 with a title) is 0.3 in taller; 3 differ only in the corner note and the title's place, both logged under earlier modules |
+| `aid_explorer.py`, `schematic.py` | 17 plotly explorer, 35 number lines | bace931, 6cbdc0d | 4 | 17: the data written into the page are byte-equal; 35: pixels identical (the titled case differs in the title's place) |
+
+### loss.py
+
+- `waterfall_panel`: `title=` gone. Bars come from the new `waterfall_bars(frame, ...)`
+  (slot, label, value, base, kind) and are drawn by `bars_panel(base=, hue="kind")`; the
+  piece names are set on the Axes by the wrapper (45 degrees, 7 points, as before).
+- `hexbin_panel`: `title=`, `colorbar=`, `log=` gone; `norm=` new (`LogNorm()` for log
+  counts). The bar is the layout's, on the same `norm`.
+- Driver: two cases declare room (`margins_in={"bottom": 0.8}` for turned tick labels;
+  `colorbar_w=0.8` for the bar's label).
+
+### compare.py
+
+- `plot_ecdf`: `title=`, `logx=` gone; `legend=` is a place (default None, was a legend at
+  the automatic place).
+- `plot_scores`: `title=` gone; `legend=` as above. The frame is melted and drawn by
+  `bars_panel(arrangement="grouped")`; the zero line is `reference_lines`; the notes are
+  `point_labels` on the axis transform. One behavior change: a missing value draws no bar
+  and no value text (the local painter drew an empty bar and wrote "nan").
+- `ZERO_LINE` uses `linestyle` / `linewidth`.
+- `ihdi_compare.save_distributions`: both ECDF figures through `layout.facets`, the log axis
+  as `xscale`, the legend row sized by `LEGEND_ENTRY_IN = 2.0` inches per entry (new
+  constant; the old row wrapped by measuring).
+
+### levels.py
+
+Signatures. Gone from every type: `title=`, `logx=` / `logy=` / `log=`, `colorbar=`.
+`legend=` is None, a place, or `axes_legend` arguments; the default is None except where the
+old default already named a place or the type's geometry leaves a corner free:
+`series_grid` "upper left" (top panel), `ranked_dot_grid` "upper right", `pie_row_panel`
+"lower center", `stacked_share_panel` "upper left". `signed_stack_panel(legend_outside=True)`
+still draws its row under the axes. New arguments: `scatter_panel(norm=, xlim=, ylim=)`,
+`heatmap_panel(norm=)`, `pie_row_panel(max_radius=)` (points; None fills the row), and
+`heatmap_margins(rows, columns)` for the `margins_in` of the layout holding a heatmap.
+`ranked_dot_panel(zero_line=None)` reads the Axes' scale (no line at zero on a log axis).
+
+What draws each type now:
+
+| Type | Drawn by |
+|---|---|
+| 10 series, 11 series grid | `lines_panel` (band, lines, markers), `reference_lines` |
+| 13 scatter | `scatter_panel` (groups as `hue`, a value as `color_col` on `norm`), `interval_bars`, `point_labels`, `reference_lines` |
+| 20 signed stack | `bars_panel` (stacked, intervals with `err_style`), `reference_lines` |
+| 23 ranked dots, 24 its grid | `interval_bars`, `scatter_panel` layers (filled, hollow), ticks named by the wrapper |
+| 25 strips | one `scatter_panel` call with `jitter` / `seed`, `interval_bars` for the center bars, `reference_lines` for the separators |
+| 26 beeswarm | idd-figures' `beeswarm_panel` |
+| 27 pie row | `pies_panel` (radii in points, ring), `point_labels` for the names, `legend_handles` |
+| 28 heatmap | idd-figures' `heatmap_panel` on a frame melted by position |
+| 31 stacked shares | `areas_panel` |
+| 32 dumbbell | `interval_bars` (interval and connector), two `scatter_panel` layers |
+
+The 31 driver cases whose records differ, by cause. In all of them the values drawn, their
+colors and their order are those of the baseline.
+
+- Band z-order (types 10, 11; 7 cases): the uncertainty band is at z-order 1
+  (`lines_panel`), was 0. Lines are at 2 in both. It shows only where a grid is drawn below
+  the artists: the band is then over the grid lines.
+- View under an identity line (type 13; 3 cases): idd-figures' identity and sloped lines do
+  not enter the data limits; the local `axline((0, 0), slope=1)` put the origin in view. The
+  view is now the data's. `scatter_panel(xlim=, ylim=)` fixes a view. No module under `src/`
+  draws an identity line; two notebooks do (`HDI_trends_A0`, `scratch/education/
+  algeria_education`).
+- Layers regrouped, same marks (types 23, 24, 25; 9 cases): one scatter layer per group or
+  one for all strips, where there was one per strip or one for all. The strips' rows are
+  drawn strip by strip so the jitter is the baseline's.
+- Caps of the intervals on bars (type 20; 1 case): `interval_bars` draws caps as markers
+  (`|`, `_`), the local painter as `errorbar` cap lines. Same ends, same segments.
+- Beeswarm (type 26; 1 case): dot positions agree to 5e-9; one x rounds differently in the
+  record.
+- Pies (type 27; 5 cases): wedges are one collection sized in points, not `Wedge` patches in
+  data units with an equal aspect. Pictures compared by eye: same angles, radii and ring.
+  The Axes is no longer shrunk to an equal aspect, so in a panel taller than the row the
+  pies sit 0.06 in higher and the legend 0.24 in lower (case `ideal_ring_area`).
+- Heatmap (type 28; 3 cases): a mesh, not an image. Cells fill the panel (no equal aspect:
+  a square panel gives square cells, as `ihdi_compare.save_agreement` declares); the cell
+  text is black or white by the cell's luminance (was white above a value threshold: white
+  on yellow in the viridis case). Row and column order as before.
+- Stacked shares (type 31; 3 cases): `fill_between` areas with a zero-width edge in the
+  face color, where `stackplot` had no edge. Nothing visible.
+
+Other appearance differences, not driver cases:
+
+- A color bar built from `ScalarMappable(norm, cmap)` is opaque. Where the marks are
+  translucent the caller passes the marks' alpha: `colorbar(..., alpha=0.8)`.
+- The agreement heatmap's title is the house panel title (9 points, was 12).
+- `ihdi_compare.save_timeseries`: the legend row is sized by `LEGEND_ENTRY_IN`, as the ECDF
+  figures.
+
+Driver cases that declare room the old layout grew by measuring: `margins_in` for long tick
+names (type 10 bins, 26 horizontal, 32 default), for a y label beside wide tick labels (13,
+20), for the group names above strips (25 rows), for a heatmap's names and axis labels (28).
+
+### spec_histograms.py
+
+- `panel`: `title=` and `logx=` gone (a cell's `title` and `xscale`). Each layer is drawn by
+  `histogram_panel`. The module now holds `weighted_median` (moved from the local painter,
+  unchanged) and `clip_note` (the text and the corner of the note on values outside the
+  bins); the median is drawn with `reference_lines(v=[...])` and the note with
+  `corner_text`. The x range of edge bins and the hidden y ticks are set by `panel`.
+- A layer's style (`styles`, `LAYER_STYLES`) holds `histogram_panel`'s look arguments plus
+  `clip_note` and `median_style`; `median_style` and `ref_lines` use `linestyle` /
+  `linewidth`. `ref_lines` may be a sequence (one mapping per style).
+- `figure_indices`, `figure_data_to_hdi`: panel titles are the cells' (`title_kwargs`
+  13 points, as before). `_framed` is unchanged: it was already an idd-figures `grid`.
+- Check: the records differ in `patches` only (40 or 80 `Rectangle`s per layer became one
+  `StepPatch`). A dump of every layer from both sources (face color, edges, heights,
+  z-order; outline color, width and heights) is equal in all 12 cases.
+- Appearance: the clip note is anchored 4 points inside its corner (was 1.5% / 3.5% of the
+  axes); a number of bins on a log axis is now of equal width in log space (the old
+  `logx=True` drew linear bins on a log axis; no driver case or `src/` caller used it).
+- Driver: the case with a second x axis declares `margins_in={"top": 0.4}`.
+
+### scatter.py
+
+- `plot_left_behind`: `title=` and `colorbar=` gone; `norm=` new (the object the layout's
+  bar is built on; `limits` still makes one when none is given). Two legends, each with the
+  place its old default had: `legend="upper left"` (the groups') and
+  `class_legend="upper right"` (the probability classes', titled); None draws none. A dict
+  now goes over the type's defaults (font size 7) where it used to replace them.
+- The marks, the shade and the class handles are idd-figures' `scatter_panel`,
+  `reference_lines` and `legend_handles`. The shade is the open-sided rectangle (drawn to
+  the axes' edges at draw time; the old one froze the limits where they were). Its text
+  keeps the white box and sits 4 points inside the corner (was 2% of the range).
+- `plot_scatter_matrix` is `pair_grid` with `scatter_kwargs` (no edge, one color), the house
+  title band and margins; tick labels 6 points and axis labels 8 are set by the function.
+  Panels are named `"{i}_{j}"` (were `"panel:{i}_{j}"`); the scatters of a row share y (the
+  old ones had equal ranges without being linked); panels are `panel` inches each, so the
+  figure is the spacing larger.
+- Check: marks, limits, ticks and legends equal in all 10 cases; the diagonal histograms'
+  edges and heights equal (dump); the shaded quadrant compared by eye.
+- Driver: the color bar of the color-by-value case is the layout's, with the marks' alpha;
+  three cases declare `margins_in={"left": 0.85}`.
+
+### timeseries.py
+
+- `plot_composition_timeseries` keeps its signature. The bands are `areas_panel(color_col=,
+  color_by="segment" | "series", linewidth=0)` and the unit lines `lines_panel(color_col=,
+  color_by=, lw=1.5, x_margin=None)`; the group's line is a plain `lines_panel` call. The log
+  panel is the cell's `yscale="log"`. The bar is `inset(colorbar(ScalarMappable(norm, cmap),
+  label=...), name="colorbar", ...)` in the grid's third column, on the `Normalize` the bands
+  and lines use.
+- Caller-level, in the module's own `_unit_bands` / `_unit_lines`: the band panels' limits
+  (the x range, zero to the highest stack), the units' order on the line panels (their order
+  in the frame), and for `per_segment=False` a column with each unit's value at its first
+  year (`color_by="series"` needs one value per series).
+- `layout.titled` takes `panel_title_h`: inches kept between the title band and the body for
+  the body's panel titles, used only when a title is drawn. The old layout found that room
+  by measuring the drawn panel titles and moving the title to the top of its band.
+- Check: the records differ in bookkeeping only (edge color listed at zero width, one line
+  width per segment). A dump from both sources of every band polygon, line, mapped color,
+  axis limit and panel position agrees: lines and colors exactly, band vertices within 2e-7
+  (the old painter summed the float32 shares in float32), panel positions exactly.
+- Appearance: with `per_segment=False` a band is one polygon instead of one per year-to-year
+  stretch (same outline and color). The color bar is 0.70 of the panels' height and 0.25 of
+  its column wide, at 0.15 from the column's left (was 0.62, 0.22 and 0.19: the old nested
+  grid's default spacing took the difference). With a title the figure is 0.3 in taller and
+  the title is centered in its band (was at the band's top).
+- Stricter: `areas_panel` raises when a unit has no row at some year, or a share is missing
+  or negative; the old pivot drew a hole. No driver case has one.
+
+### dispersion.py
+
+- `aid_vs_level_panel`: `title=` gone; `legend=` is None (the default, as before), a place
+  or `axes_legend` arguments (font size 8 underneath). `ref_lines` and the cutoff line use
+  `linestyle` / `linewidth`.
+- A path is idd-figures' `trajectory_panel`; its interval bars at the end years and the
+  years beside their points are `interval_bars(where=...)` and `point_labels(where=...)`
+  calls. The module's `_paths` makes the three calls one unit at a time, in the frame's
+  order of units: `trajectory_panel` draws its groups sorted by key, which would reorder the
+  legend, and one unit at a time also keeps the old layering. The background dots, the
+  marked year and the single-year dots are `scatter_panel`; the background lines and the
+  curves are `lines_panel`.
+- `plot_aid_inequality_grid`: `layout.titled(..., panel_title_h=0.3)`. The shared limits are
+  still set by the figure function after the grid is built.
+- `plot_inequality`: the bars are idd-figures' `range_bars_panel`; the rows under them (the
+  group names' room, the legend) are rows of a grid with their heights in inches, built by
+  `layout.titled` with the function's own margins. Nothing is measured.
+- Check: types 15 and 16, all 8 cases, same records (marks, limits, legend entries). Type
+  22: the case with `pair_offset=0.24` is the same; the two at the default offset differ in
+  the mean tick only.
+- Appearance: the interval bars are line collections (were one `Line2D` each; butt caps
+  instead of projecting, on 0.6-point lines). With a title, type 16 is 0.3 in taller and
+  both figures' titles are centered in their band. Type 22's mean tick is 0.190 of a slot
+  to either side (was 0.189): the old painter used `min(bar_width / 2, 0.9 * pair_offset)`,
+  idd-figures' uses `bar_width / 2`. With a `pair_offset` under 0.21 the old tick got
+  narrower and the new one does not; no caller in their tree passes one.
+- Driver: three type 15 cases name the legend's place (`"upper right"`).
+
+### composition.py
+
+- Both types are drawn on a `projection="ternary"` Axes in every form (the keep and clamp
+  forms and the arrows were on a plain Axes with a hand-drawn triangle). `title=` and
+  `colorbar=` gone; `norm=` new (the object the layout's bar is built on; `limits` makes one
+  when none is passed, else the range of the color column in the rows the rule keeps, as
+  before).
+- Decided in the module before the painter is called, each a function with a test:
+  `shares_to_draw(frame, components, negatives)` (drop, keep or clamp a row with a negative
+  share; divide by the row sum), `off_frame(shares, max_extent)` (their rule, unchanged: more
+  than `max_extent` left of, right of, below or above the triangle in the plane of the old
+  drawing), `ternary_limits(shares)` (the triangle that holds the rows drawn, 0.05 past the
+  lowest negative share).
+- The keep form: `set_ternary_lim` widens the Axes, `composition_panel(unit_triangle=True)`
+  outlines the shares between 0 and 1, and the note is `corner_text`. The red edge and the
+  `x` rows are two `composition_panel` calls on one `norm` (`edgecolors` / `linewidths`,
+  `marker="x"`); the text beside points is the painter's `text` / `text_where`.
+- Kept exactly, including two oddities of the old drawing (Bobby's to simplify or not): a
+  row between `max_extent` and `max_extent + 0.05` beyond the triangle is named in the note
+  and still drawn (the old frame had a 0.05 margin), without a text of its own; and the drop
+  form draws no edge, cross or text whatever is passed.
+- `plot_trajectory_triangle` is `composition_arrows_panel`; `labels=None` still names the
+  corners by the start columns.
+- `composition.MARGINS_IN` (`top` 0.6, `right` 0.7): the room the corner names of a triangle
+  panel need, for the layout's `margins_in`. The old layout grew to fit by measuring.
+- Check: `dump_triangle.py` / `compare_triangle.py` in the scratch label map the old plane
+  onto mpltern's (a shift and a scale) and compare per panel. All 9 cases: places within
+  2e-16, mapped colors, edge widths and colors, sizes and marker kinds equal; arrows' tails
+  and steps within 2e-16; the same rows labeled; the same off-frame note. In the real-data
+  keep case 203 of 204 rows are drawn in both (the 204th is the one named in the note).
+- Appearance: the keep and clamp forms and the arrows now have the ternary Axes' frame,
+  ticks and (with `gridlines=True`, the default) grid; the corner names are the Axes'
+  labels (rotated along the sides at the two lower corners); the note sits 4 points inside
+  the Axes' upper left corner. A missing text is skipped (was written as "nan").
+- Driver: the nine cases pass `projection="ternary"`, `margins_in`, and the bar as
+  `colorbar(ScalarMappable(norm, cmap), label=, alpha=)` with the marks' alpha.
+
+### maps.py, spec_maps.py, linked.py
+
+- `maps.py` imports nothing local. `category_codes` and the category scale are
+  `idd_figures.lib.colors` (`categorical_scale` returns `(cmap, norm, colors)`; `map_scale`
+  adds the labels). The hatch is the panel's `missing_style` (`maps.MISSING_HATCH`: `///`,
+  edge `0.3`, 0.3 points); the ocean is the panel's `ocean="fill"` (`maps.OCEAN`), which a
+  preview keeps. `colorbar_content` paints idd-figures' `bin_legend_panel` directly.
+- `map_content` takes `ocean=` (default True); `finish_map_cells` lost `ocean=` and keeps
+  two things idd-figures has no public call for in a grid of one's own: the map cell's
+  aspect and the preview mark (`fig._idd_preview`). See the open points.
+- `plot_choropleth`: the row declarations moved to `_rows` (tested); no signature change.
+- `spec_maps.py`: each panel asks for `ocean="fill"`; `ocean_fill` is no longer called.
+- `linked.py`: the house `layout.titled`. Type 34 under a figure title keeps
+  `ROW_TITLE_H` (0.3 in) for the name over the first row's path panel.
+- Check: pixel comparison of the PNGs (`compare_png.py` in the scratch label; the records
+  do not hold an Axes' background). Types 1, 2, 3: 18 of 19 identical. Types 4, 5, 34: 3 of
+  9 identical; the others differ only in what earlier modules changed (the clip note and the
+  quadrant note 4 points inside their corner, the title centered in its band) and in the
+  type 34 height below.
+- Appearance: a map drawn with `hatch_missing=True` now has the same frame as every other
+  map. The old hatch layer was a `GeoDataFrame.plot` onto the finished Axes, which reset
+  the aspect to 1 / cos(mid-latitude of the hatched units): 1.033 in the driver case, so
+  that map was drawn 3% narrower than its cell. The same 610 units are hatched, in one layer
+  (z-order 2) instead of a flat fill under a hatched copy (2 and 2.5). No script or notebook
+  of theirs passes `hatch_missing`. A titled type 34 figure is 0.3 in taller.
+
+### aid_explorer.py, schematic.py
+
+- `plot_aid_explorer` is `trajectory_explorer` with their columns, names and rounding
+  (`DECIMALS`: x 4, y 5, hover columns 3; `YEAR_NAME`). `hover_template` and `POST_SCRIPT`
+  are gone; `write_aid_explorer` stays theirs and writes `HOVER_SCRIPT`.
+- Check: the `Plotly.newPlot` call of both driver pages against the baseline pages. Equal
+  byte for byte once four style numbers are spelled alike (`1` / `1.0`) and two layout keys
+  are in the same order; x, y, hover data, names and tooltips are identical. The hover
+  script differs in its variable names only.
+- `number_lines_schematic` takes no `title`. `number_lines_panel` (the painter they keep)
+  now draws the notes (`notes=`, `note_style=`) and no longer sets limits or hides the
+  axes; the type function does (`SIDE_PAD`, `ROOM_BELOW`, `ROOM_ABOVE`). Pixels identical.
+- `helpers.legend_options`: `legend=True` / `False` raise a TypeError that names the three
+  values (None, a place, `axes_legend` arguments); they used to fail on a dict update.
+
+## State at the end of the module phase
+
+- No figure function imports their local painters or layouts except `schematic.py`, which
+  imports `painters/schematic.py` (kept by Bobby's ruling).
+- All 140 driver cases were drawn in one pass at bace931 into `final/` of the scratch
+  label: 140 ok, 0 failed, nothing drawn past a figure's edge, and the 138 pictures are
+  pixel-identical to each module's own run at its commit. The two commits after it changed
+  the schematic (re-run, identical) and the legend error (no driver case passes a bool).
+  Their suite: 1598 passed, 7 skipped; mypy clean on 168 files.
+- `docs/figure_reference.md` (b465b2a): §1 says who is asked for what and where a title, a
+  scale, a color bar, a legend and reference lines are passed; the type table and the
+  catalogue are regenerated by a copy of their generator kept in the scratch label
+  (`reference/`), with `layout.py` and `helpers.py` in place of `layouts/grids.py` and the
+  painter section reduced to the one kept.
+
+## What changed for a caller
+
+`callers/signature_changes.json` in the scratch label lists every argument removed, added
+or with a changed default, per function (from `inspect.signature` before and after). In
+short: `title=` gone from 20 one-axes types; `logx=` / `logy=` / `log=` gone from 6;
+`colorbar=` gone from 6 (5 gained `norm=`); the default `legend=True` is `None` in 8 types
+and a named place in 4; `ref_lines` keys are `linestyle` / `linewidth`.
+
+`callers/scan_callers.py` reads their notebooks (on disk, untracked), the Quarto documents
+and `src/` outside `lib/figures`, and checks each call of a figure function against the
+current signatures (static; nothing is run). Outside the `_before_*` copies:
+
+| File | Findings | In files | What |
+|---|---|---|---|
+| `callers/from_port.tsv` | 81 | 17 | calls the port changed: `title=` (19), no `legend=` where the default was automatic (23), `legend_handles` / `mappable` / `colorbar_label` of the old `facets` (15), `legend=False` (11), a legend dict without `loc` (5), `ls` / `lw` keys (5), `colorbar=` (2), `logx=` (1) |
+| `callers/at_removal.tsv` | 55 | 16 | imports of `layouts.grids.facets`: these run today and break when the local layouts are removed (14 notebooks, 2 Quarto documents) |
+| `callers/stale_before_port.tsv` | 129 | 21 | calls that already failed before the port: names their rewrite of 2026-12-03 removed (99), arguments it removed (30) |
+
+Not found by a static scan: arguments built in a variable, and panels looked up by their
+old names (`"panel:0_0"` is now `"0_0"`).
+
+## The removal gate
+
+Not done; it waits for Bobby. What would go: 15 painter modules (2,416 lines; every module
+of `lib/figures/painters/` but `__init__.py` and `schematic.py`), `lib/figures/layouts/`
+(2 files, 526 lines), and their tests (17 files, 1,799 lines). Evidence: with those modules
+made unimportable (`removal_check/blocker.py`, a pytest plugin in the scratch label) and
+their own tests left out, the suite gives 1499 passed, 7 skipped, and all 19 figure modules
+import. What still imports them is the 16 files of `at_removal.tsv`.
+
+## Open points
+
+For idd-figures:
+
+- A map cell in a grid of one's own. `map_facet` and `map_panel` hold the aspect of their
+  map cells and mark a preview figure; a `grid` with a `projection=PlateCarree()` cell has
+  no public call for either, so their `finish_map_cells` sets the aspect and writes
+  `fig._idd_preview` itself.
+- `trajectory_panel` draws its groups in sorted order and has no order option; their path
+  wrapper calls it once per unit to keep the frame's order.
+- `bars_panel` with `lo` / `hi` calls `interval_bars` for every hue level, also for a level
+  whose ends are all missing: an empty layer, nothing drawn. It could skip the call.
+
+For Bobby, in their repo:
+
+- The removal above.
+- The callers: 81 findings from the port in 17 files, 129 that were stale before it.
+- Two oddities of the old triangle kept exactly (under composition.py).
+- Type 12 raises where a unit has no row at some year, and types 12 and 31 where a share is
+  missing or negative (`areas_panel`'s contract: a stack with a hole has no defined shape).
+  The old painters drew such a frame as given. No driver case has one.
