@@ -3,6 +3,7 @@
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
+import pytest
 from matplotlib.colors import LogNorm
 
 from idd_figures.lib.painters.hexbin import hexbin_panel
@@ -66,4 +67,59 @@ def test_axis_labels():
     fig, ax = plt.subplots()
     hexbin_panel(ax, _DF, x="x", y="y", xlabel="first", ylabel="second")
     assert (ax.get_xlabel(), ax.get_ylabel()) == ("first", "second")
+    plt.close(fig)
+
+
+# --- the scales are read from the Axes ----------------------------------------------
+
+_POSITIVE = pd.DataFrame(
+    {"x": 10 ** _RNG.normal(size=400), "y": 10 ** _RNG.normal(size=400), "z": np.full(400, 2.0)}
+)
+
+
+def test_bins_are_regular_in_log_space_on_log_axes():
+    fig, (ax, reference) = plt.subplots(1, 2)
+    ax.set_xscale("log")
+    ax.set_yscale("log")
+    hexbin_panel(ax, _POSITIVE, x="x", y="y", gridsize=8)
+    reference.hexbin(
+        _POSITIVE["x"], _POSITIVE["y"], gridsize=8, mincnt=1, xscale="log", yscale="log"
+    )
+    drawn, expected = ax.collections[0], reference.collections[0]
+    assert drawn.get_array().tolist() == expected.get_array().tolist()
+    assert drawn.get_array().sum() == 400
+    assert len(drawn.get_paths()) == len(expected.get_paths())
+    assert (ax.get_xscale(), ax.get_yscale()) == ("log", "log")
+    plt.close(fig)
+
+
+def test_one_log_axis_is_enough():
+    fig, ax = plt.subplots()
+    ax.set_xscale("log")
+    hexbin_panel(ax, _POSITIVE.assign(y=np.log10(_POSITIVE["y"])), x="x", y="y", gridsize=8)
+    assert ax.collections[0].get_array().sum() == 400
+    assert (ax.get_xscale(), ax.get_yscale()) == ("log", "linear")
+    plt.close(fig)
+
+
+def test_linear_axes_stay_linear():
+    fig, ax = plt.subplots()
+    hexbin_panel(ax, _DF, x="x", y="y", gridsize=10)
+    assert (ax.get_xscale(), ax.get_yscale()) == ("linear", "linear")
+    plt.close(fig)
+
+
+def test_a_value_that_is_not_positive_raises_on_a_log_axis():
+    fig, ax = plt.subplots()
+    ax.set_xscale("log")
+    with pytest.raises(ValueError, match="non-positive"):
+        hexbin_panel(ax, _DF, x="x", y="y", gridsize=10)
+    plt.close(fig)
+
+
+def test_another_scale_raises():
+    fig, ax = plt.subplots()
+    ax.set_yscale("symlog")
+    with pytest.raises(ValueError, match="linear or log axes"):
+        hexbin_panel(ax, _DF, x="x", y="y", gridsize=10)
     plt.close(fig)

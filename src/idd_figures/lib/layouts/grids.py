@@ -109,6 +109,10 @@ class Cell:
     sharey: str | None = None
     title: str | None = None
     title_kwargs: dict | None = None  # passed to ax.set_title (fontsize, fontweight, pad, ...)
+    # A scale name ("log") or a dict of Axes.set_xscale arguments. The layout sets it when
+    # the Axes is created, before the cell is painted: a painter never sets a scale.
+    xscale: Any = None
+    yscale: Any = None
 
 
 @dataclass
@@ -217,11 +221,41 @@ def _make_gs(node, fig, parent_spec):
     )
 
 
-def _realize(node, fig, parent_spec, registry, deferred):
+def _declare_scale(ax, axis, scale, declared):
+    """Set the x or y scale a cell declares on its new ``ax``, before it is painted.
+
+    ``scale`` is a scale name or a dict of ``Axes.set_xscale`` arguments
+    (``{"value": "log", "base": 2}``); None declares nothing. Axes that share an
+    axis share its scale, and the ones realised earlier are already painted, so a
+    cell that shares one may only repeat the scale an earlier cell declared.
+    ``declared`` maps ``(Axes, axis)`` to what was declared.
+    """
+    if scale is None:
+        return
+    shared = ax.get_shared_x_axes() if axis == "x" else ax.get_shared_y_axes()
+    earlier = [other for other in shared.get_siblings(ax) if other is not ax]
+    stated = [declared[other, axis] for other in earlier if (other, axis) in declared]
+    if earlier and (not stated or any(other != scale for other in stated)):
+        msg = (
+            f"{axis}scale={scale!r} on a cell that shares its {axis} axis: declare the scale "
+            "on the first cell that has the axis (the others may repeat it, identically); "
+            f"declared so far: {stated or 'none'}"
+        )
+        raise ValueError(msg)
+    setter = ax.set_xscale if axis == "x" else ax.set_yscale
+    if isinstance(scale, dict):
+        setter(**scale)
+    else:
+        setter(scale)
+    declared[ax, axis] = scale
+
+
+def _realize(node, fig, parent_spec, registry, deferred, declared):
     """Create the tree's Axes and run its painters; queue legends and colour bars.
 
     ``deferred`` collects the ``(ax, content)`` of every legend and colour-bar
     cell, which :func:`_draw_deferred` draws once the whole tree is painted.
+    ``declared`` collects the axis scales the cells declare (:func:`_declare_scale`).
     """
     gs = _make_gs(node, fig, parent_spec)
     for c in node.cells:
@@ -230,7 +264,7 @@ def _realize(node, fig, parent_spec, registry, deferred):
         content = c.content
 
         if isinstance(content, Grid):
-            _realize(content, fig, sub, registry, deferred)
+            _realize(content, fig, sub, registry, deferred, declared)
             continue
         if isinstance(content, Blank):
             continue
@@ -243,6 +277,8 @@ def _realize(node, fig, parent_spec, registry, deferred):
         ax = fig.add_subplot(sub, projection=c.projection, **share)
         if c.name:
             registry[c.name] = ax
+        _declare_scale(ax, "x", c.xscale, declared)
+        _declare_scale(ax, "y", c.yscale, declared)
 
         if isinstance(content, Paint):
             content.painter(ax, content.data, **content.kwargs)
@@ -283,12 +319,18 @@ def panel_grid(spec, *, figsize, fig=None):
 
     No auto-layout is applied. Returns the Figure; the caller owns IO. Named
     cells are retrievable afterwards via ``fig.axes_by_name`` (name -> Axes).
+
+    A cell's ``xscale`` / ``yscale`` (a scale name such as ``"log"``, or a dict of
+    ``Axes.set_xscale`` arguments) is set on its Axes before its painter runs.
+    The scale belongs to the cell, as the projection does: painters draw on the
+    Axes they are given and do not set it. Cells that share an axis share its
+    scale; it is declared on the first of them.
     """
     if fig is None:
         fig = plt.figure(figsize=figsize)
     registry: dict = {}
     deferred: list = []
-    _realize(spec, fig, None, registry, deferred)
+    _realize(spec, fig, None, registry, deferred, {})
     _draw_deferred(fig, deferred)
     fig.axes_by_name = registry  # post-layout annotation needs the named cells back
     return fig
@@ -354,8 +396,9 @@ def banded_grid(
     """``body`` under a title row and a legend row, beside a colour-bar column.
 
     ``body`` is a ``grid`` (or one cell's content, such as ``paint(...)``) drawn
-    ``body_size = (width, height)`` inches large. Each band is optional and is a
-    cell of its own:
+    ``body_size = (width, height)`` inches large; a single panel that needs a cell
+    property (``xscale``, a name) is ``grid((1, 1), [cell((0, 0), paint(...), ...)])``.
+    Each band is optional and is a cell of its own:
 
     - ``title``: a text, or a ``label(...)`` node; a row ``title_h`` inches tall
       across the figure, named ``"title"``.
@@ -499,6 +542,8 @@ def facet_grid(
     legend_h=0.45,
     colorbar_w=0.6,
     panel_title_h=0.3,
+    xscale=None,
+    yscale=None,
 ):
     """Facet ``painter`` over the unique values of ``row`` and/or ``col``.
 
@@ -521,7 +566,9 @@ def facet_grid(
     ``ylabel`` beside the first panel of each row; the other panels then have no
     label on that axis, whatever the painter set. ``projection`` (stock name or a
     projection object, e.g. a cartopy CRS) is applied to EVERY cell: required
-    for facets of maps/ternaries, incompatible with axis sharing.
+    for facets of maps/ternaries, incompatible with axis sharing. ``xscale`` /
+    ``yscale`` (a scale name such as ``"log"``, or a dict of ``Axes.set_xscale``
+    arguments) is every panel's axis scale, set before its painter runs.
 
     Size. By default the figure is ``figsize`` ((12, 8) when None) with
     ``margins`` in figure fractions. With ``panel=(width, height)`` every panel
@@ -567,6 +614,8 @@ def facet_grid(
             sharey=_share_with(sharey, i, j),
             title=_facet_title(titles, info),
             title_kwargs=title_style,
+            xscale=xscale,
+            yscale=yscale,
         )
         for i, j, info in places
     ]

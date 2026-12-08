@@ -444,3 +444,96 @@ def test_pair_grid_passes_its_painter_options():
     (shape,) = [p for p in axes["0_0"].patches if isinstance(p, StepPatch)]
     assert len(shape.get_data()[0]) == 5
     plt.close(fig)
+
+
+# --- axis scales: declared on the cell, set before the painter runs -----------------
+
+
+def _scale_recorder(seen):
+    def painter(ax, _data, key=None):
+        seen[key] = (ax.get_xscale(), ax.get_yscale())
+        return ax
+
+    return painter
+
+
+def test_a_cell_sets_its_scales_before_its_painter_runs():
+    seen: dict = {}
+    spec = grid(
+        (1, 2),
+        [
+            cell((0, 0), paint(_scale_recorder(seen), None, key="a"), name="a", xscale="log"),
+            cell((0, 1), paint(_scale_recorder(seen), None, key="b"), name="b"),
+        ],
+    )
+    fig = panel_grid(spec, figsize=(6, 3))
+    assert seen == {"a": ("log", "linear"), "b": ("linear", "linear")}
+    assert fig.axes_by_name["a"].get_xscale() == "log"
+    plt.close(fig)
+
+
+def test_a_scale_takes_the_arguments_of_set_xscale_as_a_dict():
+    spec = grid(
+        (1, 1),
+        [
+            cell(
+                (0, 0),
+                paint(_scale_recorder({}), None),
+                name="a",
+                yscale={"value": "log", "base": 2},
+            )
+        ],
+    )
+    fig = panel_grid(spec, figsize=(3, 3))
+    assert fig.axes_by_name["a"].get_yscale() == "log"
+    assert fig.axes_by_name["a"].yaxis.get_transform().base == 2
+    plt.close(fig)
+
+
+def test_cells_that_share_an_axis_take_the_scale_of_the_first():
+    seen: dict = {}
+    record = _scale_recorder(seen)
+    spec = grid(
+        (1, 3),
+        [
+            cell((0, 0), paint(record, None, key="a"), name="a", xscale="log"),
+            cell((0, 1), paint(record, None, key="b"), name="b", sharex="a"),
+            cell((0, 2), paint(record, None, key="c"), name="c", sharex="a", xscale="log"),
+        ],
+    )
+    fig = panel_grid(spec, figsize=(9, 3))
+    assert {key: scales[0] for key, scales in seen.items()} == {"a": "log", "b": "log", "c": "log"}
+    plt.close(fig)
+
+
+@pytest.mark.parametrize("first", [None, "log"])
+def test_a_shared_axis_cannot_get_another_scale_from_a_later_cell(first):
+    # with first=None the earlier cell is already painted on a linear axis
+    record = _scale_recorder({})
+    spec = grid(
+        (1, 2),
+        [
+            cell((0, 0), paint(record, None, key="a"), name="a", yscale=first),
+            cell((0, 1), paint(record, None, key="b"), name="b", sharey="a", yscale="symlog"),
+        ],
+    )
+    fig = plt.figure(figsize=(6, 3))
+    with pytest.raises(ValueError, match="declare the scale on the first cell"):
+        panel_grid(spec, figsize=(6, 3), fig=fig)
+    plt.close(fig)
+
+
+@pytest.mark.parametrize("share", [False, True])
+def test_facet_grid_sets_every_panels_scale_before_painting(share):
+    seen: list = []
+
+    def painter(ax, df):
+        seen.append((ax.get_xscale(), ax.get_yscale()))
+        return ax
+
+    fig = facet_grid(_DF, painter, col="country", sharex=share, sharey=share, yscale="log")
+    assert seen == [("linear", "log")] * 3
+    plt.close(fig)
+    fig = facet_grid(_DF, painter, col="country")
+    assert seen[3:] == [("linear", "linear")] * 3
+    plt.close(fig)

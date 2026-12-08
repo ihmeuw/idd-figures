@@ -124,3 +124,68 @@ def test_an_empty_sample_draws_nothing():
     histogram_panel(ax, pd.DataFrame({"v": [np.nan, np.inf]}), value="v", density=True)
     assert not _shapes(ax)
     plt.close(fig)
+
+
+# --- the x scale is read from the Axes, never set -----------------------------------
+
+_POSITIVE = pd.DataFrame({"v": [1.0, 3.0, 10.0, 30.0, 100.0, 1000.0]})
+
+
+def test_a_number_of_bins_on_a_log_axis_is_even_in_log_space():
+    fig, ax = plt.subplots()
+    ax.set_xscale("log")
+    histogram_panel(ax, _POSITIVE, value="v", bins=3)
+    counts, edges, _ = _shapes(ax)[0].get_data()
+    assert edges.tolist() == pytest.approx([1.0, 10.0, 100.0, 1000.0])
+    assert counts.tolist() == [2, 2, 2]
+    assert ax.get_xscale() == "log"
+    plt.close(fig)
+
+
+def test_the_painter_does_not_set_the_scale():
+    fig, ax = plt.subplots()
+    histogram_panel(ax, _POSITIVE, value="v", bins=3)
+    _, edges, _ = _shapes(ax)[0].get_data()
+    assert ax.get_xscale() == "linear"
+    assert np.diff(edges).tolist() == pytest.approx([333.0] * 3)
+    plt.close(fig)
+
+
+def test_edges_are_used_as_given_on_a_log_axis():
+    fig, ax = plt.subplots()
+    ax.set_xscale("log")
+    histogram_panel(ax, _POSITIVE, value="v", bins=[1.0, 50.0, 2000.0])
+    counts, edges, _ = _shapes(ax)[0].get_data()
+    assert edges.tolist() == [1.0, 50.0, 2000.0]
+    assert counts.tolist() == [4, 2]
+    plt.close(fig)
+
+
+def test_a_value_that_is_not_positive_raises_on_a_log_axis():
+    fig, ax = plt.subplots()
+    ax.set_xscale("log")
+    with pytest.raises(ValueError, match="not positive"):
+        histogram_panel(ax, pd.DataFrame({"v": [0.0, 1.0, 10.0]}), value="v", bins=3)
+    histogram_panel(ax, pd.DataFrame({"v": [0.0, 1.0, 10.0]}), value="v", bins=[0.5, 5.0, 50.0])
+    assert _shapes(ax)[0].get_data()[0].tolist() == [1, 1]  # with edges, 0 is simply outside
+    plt.close(fig)
+
+
+def test_one_distinct_value_on_a_log_axis_gets_a_decade_of_bins():
+    fig, ax = plt.subplots()
+    ax.set_xscale("log")
+    histogram_panel(ax, pd.DataFrame({"v": [10.0, 10.0]}), value="v", bins=2)
+    counts, edges, _ = _shapes(ax)[0].get_data()
+    assert edges.tolist() == pytest.approx([10**0.5, 10.0, 10**1.5])
+    assert counts.sum() == 2
+    plt.close(fig)
+
+
+def test_a_number_of_bins_on_another_scale_needs_the_edges():
+    fig, ax = plt.subplots()
+    ax.set_xscale("symlog")
+    with pytest.raises(ValueError, match="pass the bin edges"):
+        histogram_panel(ax, _POSITIVE, value="v", bins=3)
+    histogram_panel(ax, _POSITIVE, value="v", bins=[0.0, 20.0, 2000.0])
+    assert _shapes(ax)[0].get_data()[0].tolist() == [3, 3]
+    plt.close(fig)
