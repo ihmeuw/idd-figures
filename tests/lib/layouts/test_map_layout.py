@@ -685,3 +685,92 @@ def test_map_facet_preview_keeps_the_ocean_fill_and_skips_natural_earth():
     assert natural_earth.get_facecolor() == none.get_facecolor()  # no fill, and no NE feature
     assert not natural_earth.artists
     plt.close(fig)
+
+
+def _map_beside_a_plot(**map_options):
+    """A general grid: a plain panel on the left, a map cell on the right."""
+    from idd_figures.lib.geo_fixture import make_synthetic_continents
+    from idd_figures.lib.layouts.grids import cell, grid, paint, panel_grid
+    from idd_figures.lib.layouts.maps import map_cell
+
+    cmap, norm, _ = binned_colormap([0, 50, 100])
+    polygons = make_synthetic_continents()
+    spec = grid(
+        (1, 2),
+        [
+            cell((0, 0), paint(lambda ax, _data: ax.plot([0, 1], [0, 1]), None), name="plot"),
+            cell(
+                (0, 1),
+                map_cell(polygons, "value", cmap=cmap, norm=norm, **map_options),
+                name="world",
+            ),
+        ],
+    )
+    return panel_grid(spec, figsize=(10, 4)), polygons
+
+
+def test_map_cell_in_a_general_grid_gets_the_projection_and_the_shape_unasked():
+    import cartopy.crs as ccrs
+    from cartopy.mpl.geoaxes import GeoAxes
+
+    fig, polygons = _map_beside_a_plot()
+    world, plot = fig.axes_by_name["world"], fig.axes_by_name["plot"]
+    assert isinstance(world, GeoAxes)
+    assert isinstance(world.projection, ccrs.PlateCarree)
+    assert not isinstance(plot, GeoAxes)
+    assert world.get_aspect() == 1.0  # a degree of longitude as long as one of latitude
+    assert world.get_adjustable() == "box"
+    x0, y0, x1, y1 = polygons.total_bounds  # no extent given: the polygons' bounds
+    assert world.get_extent(ccrs.PlateCarree()) == pytest.approx((x0, x1, y0, y1))
+    assert not getattr(fig, "_idd_preview", False)
+    fig.canvas.draw()  # the cell is not the map's shape: the map sits inside it, undistorted
+    width, height = world.get_position().width * 10, world.get_position().height * 4
+    assert height / width == pytest.approx((y1 - y0) / (x1 - x0), rel=1e-6)
+    plt.close(fig)
+
+
+def test_map_cell_preview_skips_the_data_and_marks_the_figure():
+    drawn, _ = _map_beside_a_plot()
+    preview, _ = _map_beside_a_plot(preview=True, ocean="fill")
+    n_drawn = len(drawn.axes_by_name["world"].collections)
+    n_preview = len(preview.axes_by_name["world"].collections)
+    assert n_drawn > 0
+    assert n_preview < n_drawn  # the polygons are not drawn
+    assert preview._idd_preview is True  # save_figure names such a figure *_preview (test_io)
+    assert preview.axes_by_name["world"].get_aspect() == 1.0
+    plt.close(drawn)
+    plt.close(preview)
+
+
+def test_map_cell_takes_its_extent_as_given_or_from_the_boundary_and_needs_one():
+    from idd_figures.lib.geo_fixture import make_synthetic_continents
+    from idd_figures.lib.layouts.maps import map_cell
+
+    polygons = make_synthetic_continents()
+    assert map_cell(polygons, "value", extent=(0, 6, 0, 4)).kwargs["extent"] == (0, 6, 0, 4)
+    one = polygons.iloc[:1]
+    x0, y0, x1, y1 = one.total_bounds
+    framed = map_cell(polygons, "value", boundary_gdf=one)
+    assert framed.kwargs["extent"] == pytest.approx((x0, x1, y0, y1))  # the boundary's bounds
+    assert map_cell(raster=[[1.0]], raster_extent=[0, 2, 0, 1]).kwargs["extent"] == (0, 2, 0, 1)
+    with pytest.raises(ValueError, match="map_cell needs extent"):
+        map_cell(raster=[[1.0]])
+
+
+def test_map_cell_defaults_are_a_map_facet_panels_and_unknown_options_raise():
+    from idd_figures.lib.layouts.maps import map_cell
+
+    content = map_cell(extent=(0, 6, 0, 4))
+    assert {k: content.kwargs[k] for k in ("ocean", "lakes", "coastlines", "borders")} == {
+        "ocean": False,
+        "lakes": False,
+        "coastlines": False,
+        "borders": False,
+    }
+    assert content.kwargs["draw_data"] is True
+    assert (content.aspect, content.preview) == (1.0, False)
+    asked = map_cell(extent=(0, 6, 0, 4), preview=True, ocean=True, lakes=True, borders=True)
+    assert [asked.kwargs[k] for k in ("ocean", "lakes", "borders", "draw_data")] == [False] * 4
+    assert map_cell(extent=(0, 6, 0, 4), preview=True, ocean="fill").kwargs["ocean"] == "fill"
+    with pytest.raises(TypeError, match="unknown options \\['draw_data', 'not_an_option'\\]"):
+        map_cell(extent=(0, 6, 0, 4), not_an_option=1, draw_data=False)

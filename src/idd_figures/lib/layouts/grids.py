@@ -4,7 +4,8 @@ A figure is a tree of GridSpecs. Every position is explicit: we NEVER call
 ``tight_layout`` / ``constrained_layout``, and saving uses ``bbox_inches=None``
 (see :mod:`idd_figures.lib.io`). A cell holds a painter call, a nested grid, or a
 reserved slot (label / legend / colorbar / blank). Nesting uses
-``GridSpecFromSubplotSpec``.
+``GridSpecFromSubplotSpec``. A map is a painter call like any other, built with
+``layouts.maps.map_cell`` (that module imports the geo stack; this one does not).
 
 Build a tree with the small constructors (``grid``, ``cell``, ``paint``,
 ``label``, ``legend``, ``colorbar``, ``blank``, ``inset``) and realise it with
@@ -76,6 +77,12 @@ class Paint:
     painter: Callable
     data: Any
     kwargs: dict = field(default_factory=dict)
+    # What the content asks of its cell, for content that is not drawn on a plain Axes
+    # (a map: ``layouts.maps.map_cell``). The grid applies all three, so the caller of a
+    # grid says nothing more for such a cell.
+    projection: Any = None  # the Axes' projection, when the cell itself names none
+    aspect: Any = None  # set on the Axes after the painter, inside the cell (adjustable="box")
+    preview: bool = False  # marks the Figure: ``io.save_figure`` names the file ``*_preview``
 
 
 @dataclass
@@ -252,6 +259,24 @@ def _declare_scale(ax, axis, scale, declared):
     declared[ax, axis] = scale
 
 
+def _cell_projection(c):
+    """The projection of a cell's Axes: the cell's own, else the one its content asks for."""
+    if c.projection is None and isinstance(c.content, Paint):
+        return c.content.projection
+    return c.projection
+
+
+def _paint_cell(fig, ax, content):
+    """Run a cell's painter, then give the cell what its content asks for besides: its
+    aspect (after the painter, because a geopandas plot resets an Axes' aspect) and the
+    Figure's preview mark."""
+    content.painter(ax, content.data, **content.kwargs)
+    if content.aspect is not None:
+        ax.set_aspect(content.aspect, adjustable="box")
+    if content.preview:
+        fig._idd_preview = True  # noqa: SLF001 -- own convention, read by io.save_figure
+
+
 def _realize(node, fig, parent_spec, registry, deferred, declared):
     """Create the tree's Axes and run its painters; queue legends and colour bars.
 
@@ -276,14 +301,14 @@ def _realize(node, fig, parent_spec, registry, deferred, declared):
             share["sharex"] = registry[c.sharex]
         if c.sharey:
             share["sharey"] = registry[c.sharey]
-        ax = fig.add_subplot(sub, projection=c.projection, **share)
+        ax = fig.add_subplot(sub, projection=_cell_projection(c), **share)
         if c.name:
             registry[c.name] = ax
         _declare_scale(ax, "x", c.xscale, declared)
         _declare_scale(ax, "y", c.yscale, declared)
 
         if isinstance(content, Paint):
-            content.painter(ax, content.data, **content.kwargs)
+            _paint_cell(fig, ax, content)
         elif isinstance(content, Label):
             kw = dict(content.kwargs)
             ax.axis("off")
@@ -327,6 +352,10 @@ def panel_grid(spec, *, figsize, fig=None):
     The scale belongs to the cell, as the projection does: painters draw on the
     Axes they are given and do not set it. Cells that share an axis share its
     scale; it is declared on the first of them.
+
+    A cell whose content is a map (:func:`idd_figures.lib.layouts.maps.map_cell`)
+    gets the map projection, keeps the map's shape inside the cell and, for a
+    preview, marks the Figure, without the caller naming any of it.
     """
     if fig is None:
         fig = plt.figure(figsize=figsize)

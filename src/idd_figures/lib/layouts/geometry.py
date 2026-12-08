@@ -20,6 +20,7 @@ squeeze is geopandas-specific and does not apply to our cartopy painters).
 from __future__ import annotations
 
 __all__ = [
+    "bounds_extent",
     "extent_aspect",
     "gap_factor",
     "map_row_height",
@@ -39,6 +40,16 @@ def gap_factor(n, space):
         msg = "gap_factor needs n >= 1"
         raise ValueError(msg)
     return 1.0 + (n - 1) * space / n
+
+
+def bounds_extent(gdf):
+    """The bounds of a GeoDataFrame as a map extent ``(x0, x1, y0, y1)``.
+
+    The order the map layouts and painters take an extent in (``total_bounds`` is
+    ``(x0, y0, x1, y1)``).
+    """
+    x0, y0, x1, y1 = (float(v) for v in gdf.total_bounds)
+    return x0, x1, y0, y1
 
 
 def extent_aspect(extent):

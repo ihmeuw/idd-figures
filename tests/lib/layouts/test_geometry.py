@@ -9,6 +9,7 @@ import matplotlib.pyplot as plt
 import pytest
 
 from idd_figures.lib.layouts.geometry import (
+    bounds_extent,
     extent_aspect,
     gap_factor,
     map_row_height,
@@ -100,3 +101,12 @@ def test_solved_grid_realises_exact_inches():
     assert w == pytest.approx(fig_w * 0.92, abs=1e-9)
     assert h / w == pytest.approx(aspect, abs=1e-9)
     plt.close(fig)
+
+
+def test_bounds_extent_reorders_total_bounds_into_a_map_extent():
+    class Frame:  # anything with total_bounds = (x0, y0, x1, y1), as a GeoDataFrame has
+        total_bounds = (-10, 2, 30, 14)
+
+    extent = bounds_extent(Frame())
+    assert extent == (-10.0, 30.0, 2.0, 14.0)
+    assert all(isinstance(v, float) for v in extent)

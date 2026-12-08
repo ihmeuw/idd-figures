@@ -12,14 +12,17 @@ when margins/hspace would break the derived box. ``map_facet`` (multi-panel) com
 
 from __future__ import annotations
 
+import inspect
+
 import cartopy.crs as ccrs
 
 from idd_figures.lib.layouts.geometry import (
+    bounds_extent,
     extent_aspect,
     map_row_height,
     solve_figure,
 )
-from idd_figures.lib.layouts.grids import cell, grid, label, paint, panel_grid
+from idd_figures.lib.layouts.grids import Paint, cell, grid, label, paint, panel_grid
 from idd_figures.lib.painters.legend import bin_legend_panel
 from idd_figures.lib.painters.maps import map_cell_painter
 from idd_figures.lib.styles import merge_styles, style_kwargs
@@ -66,7 +69,7 @@ def _cascade_styles(fig_styles, row, panel):
     return out
 
 
-__all__ = ["map_facet", "map_panel"]
+__all__ = ["map_cell", "map_facet", "map_panel"]
 
 
 def _preview_ocean(ocean, *, preview):
@@ -78,6 +81,108 @@ def _preview_ocean(ocean, *, preview):
 
 
 _FULL_BLEED = {"left": 0.0, "right": 1.0, "top": 1.0, "bottom": 0.0}
+
+# what map_cell decides itself; every other argument of map_cell_painter is its option
+_SET_BY_MAP_CELL = (
+    "ax",
+    "_data",
+    "gdf",
+    "value_col",
+    "extent",
+    "ocean",
+    "lakes",
+    "coastlines",
+    "borders",
+    "draw_data",
+)
+_MAP_CELL_OPTIONS = tuple(
+    name for name in inspect.signature(map_cell_painter).parameters if name not in _SET_BY_MAP_CELL
+)
+
+
+def _map_content(painter_kwargs, *, projection=None, preview=False):
+    """A map as the content of a grid cell: ``map_cell_painter`` with what a map asks of
+    its cell. The grid makes the Axes with the projection (PlateCarree when None), holds
+    the aspect at 1 inside the cell after painting (a degree of longitude as long as a
+    degree of latitude) and marks the Figure when ``preview``. The one place the three
+    are asked for: ``map_cell``, ``map_panel`` and ``map_facet`` all build their map
+    cells here."""
+    return Paint(
+        map_cell_painter,
+        None,
+        painter_kwargs,
+        projection=ccrs.PlateCarree() if projection is None else projection,
+        aspect=1.0,
+        preview=preview,
+    )
+
+
+def _default_extent(gdf, options):
+    """The extent of a map cell given none: the bounds of the boundary, else of the
+    polygons, else the raster's own extent."""
+    for frame in (options.get("boundary_gdf"), gdf):
+        if frame is not None:
+            return bounds_extent(frame)
+    if options.get("raster_extent") is not None:
+        return tuple(options["raster_extent"])
+    msg = "map_cell needs extent=(x0, x1, y0, y1), or a gdf, boundary_gdf or raster_extent to take it from"
+    raise ValueError(msg)
+
+
+def map_cell(
+    gdf=None,
+    value_col=None,
+    *,
+    extent=None,
+    projection=None,
+    preview=False,
+    ocean=False,
+    lakes=False,
+    coastlines=False,
+    borders=False,
+    **options,
+):
+    """A map as the content of a cell of any grid (``grid``, ``inch_grid``, ``banded_grid``).
+
+    ``cell((0, 1), map_cell(gdf, "value", cmap=cmap, norm=norm))`` puts a map beside
+    whatever the other cells hold. Nothing else is said for the cell: the grid makes
+    its Axes with the map projection (``projection``; PlateCarree when None; a
+    ``projection`` on the cell itself wins), ``map_cell_painter`` paints it, and the
+    map keeps its shape inside the cell (a degree of longitude as long as a degree of
+    latitude, the map centred in a cell of another shape).
+
+    Pass ``gdf`` + ``value_col`` (choropleth) or ``raster=`` (+ ``raster_extent=``).
+    ``extent`` is ``(x0, x1, y0, y1)``; None takes the bounds of ``boundary_gdf``,
+    else of ``gdf``, else ``raster_extent``. ``ocean``, ``lakes``, ``coastlines`` and
+    ``borders`` are off unless asked for, as in a ``map_facet`` panel. Every other
+    option is ``map_cell_painter``'s (``cmap``, ``norm``, ``boundary_gdf``,
+    ``missing_color``, the style dicts, ...); an unknown one raises here, not when
+    the figure is drawn. The colour bar is a cell of its own (``colorbar`` on the
+    same ``norm``).
+
+    ``preview=True`` is the fast pass for working on a layout: the data and the
+    Natural Earth layers are not drawn (an ``ocean="fill"`` background is), and the
+    Figure is marked so that ``io.save_figure`` names the file ``*_preview``.
+    """
+    unknown = sorted(set(options) - set(_MAP_CELL_OPTIONS))
+    if unknown:
+        msg = f"map_cell got unknown options {unknown}; it takes {sorted(_MAP_CELL_OPTIONS)}"
+        raise TypeError(msg)
+    return _map_content(
+        {
+            "extent": _default_extent(gdf, options) if extent is None else extent,
+            "gdf": gdf,
+            "value_col": value_col,
+            "ocean": _preview_ocean(ocean, preview=preview),
+            "lakes": not preview and lakes,
+            "coastlines": not preview and coastlines,
+            "borders": not preview and borders,
+            "draw_data": not preview,
+            **options,
+        },
+        projection=projection,
+        preview=preview,
+    )
 
 
 def _assert_map_box_matches_extent(fig, ax, extent, *, tol=0.01):
@@ -178,41 +283,42 @@ def map_panel(
     aspect = (extent[3] - extent[2]) / (extent[1] - extent[0])
     map_h = fig_width * aspect
 
-    def _draw_map(ax, _data=None):
-        return map_cell_painter(
-            ax,
-            extent=extent,
-            gdf=gdf,
-            value_col=value_col,
-            raster=raster,
-            raster_extent=raster_extent,
-            cmap=cmap,
-            norm=norm,
-            base_admin_gdf=base_admin_gdf,
-            admin1_gdf=admin1_gdf,
-            boundary_gdf=boundary_gdf,
-            disputed_gdf=disputed_gdf,
-            ocean=ocean,
-            lakes=lakes,
-            coastlines=coastlines,
-            borders=borders,
-            masked_color=masked_color,
-            masked_alpha=masked_alpha,
-            missing_color=missing_color,
-            draw_data=draw_data,
-            panel_letter=panel_letter,
-            panel_letter_fontsize=panel_letter_fontsize,
-            ocean_style=ocean_style,
-            backdrop_style=backdrop_style,
-            coastline_style=coastline_style,
-            border_style=border_style,
-            admin1_style=admin1_style,
-            boundary_style=boundary_style,
-            poly_style=poly_style,
-            disputed_style=disputed_style,
-            letter_style=letter_style,
-            missing_style=missing_style,
-        )
+    map_content = _map_content(
+        {
+            "extent": extent,
+            "gdf": gdf,
+            "value_col": value_col,
+            "raster": raster,
+            "raster_extent": raster_extent,
+            "cmap": cmap,
+            "norm": norm,
+            "base_admin_gdf": base_admin_gdf,
+            "admin1_gdf": admin1_gdf,
+            "boundary_gdf": boundary_gdf,
+            "disputed_gdf": disputed_gdf,
+            "ocean": ocean,
+            "lakes": lakes,
+            "coastlines": coastlines,
+            "borders": borders,
+            "masked_color": masked_color,
+            "masked_alpha": masked_alpha,
+            "missing_color": missing_color,
+            "draw_data": draw_data,
+            "panel_letter": panel_letter,
+            "panel_letter_fontsize": panel_letter_fontsize,
+            "ocean_style": ocean_style,
+            "backdrop_style": backdrop_style,
+            "coastline_style": coastline_style,
+            "border_style": border_style,
+            "admin1_style": admin1_style,
+            "boundary_style": boundary_style,
+            "poly_style": poly_style,
+            "disputed_style": disputed_style,
+            "letter_style": letter_style,
+            "missing_style": missing_style,
+        },
+        preview=not draw_data,
+    )
 
     def _draw_legend(ax, _data=None):
         kw = {"fontsize": legend_fontsize}
@@ -234,9 +340,7 @@ def map_panel(
     if subtitle and subtitle_h > 0:
         kw = {"fontsize": subtitle_fontsize, **(subtitle_style or {})}
         rows.append({"h": subtitle_h, "content": label(subtitle, **kw)})
-    rows.append(
-        {"h": map_h, "content": paint(_draw_map, None), "proj": ccrs.PlateCarree(), "name": "map"}
-    )
+    rows.append({"h": map_h, "content": map_content, "name": "map"})
     legend_cell = (
         {"h": legend_h, "content": paint(_draw_legend, None)}
         if have_legend and legend_h > 0
@@ -256,10 +360,7 @@ def map_panel(
     rows.extend(r for r in order if r is not None)
 
     fig_h = sum(r["h"] for r in rows)
-    cells = [
-        cell((i, 0), r["content"], projection=r.get("proj"), name=r.get("name"))
-        for i, r in enumerate(rows)
-    ]
+    cells = [cell((i, 0), r["content"], name=r.get("name")) for i, r in enumerate(rows)]
     spec = grid(
         (len(rows), 1),
         cells,
@@ -269,11 +370,8 @@ def map_panel(
         hspace=hspace,
     )
     fig = panel_grid(spec, figsize=(fig_width, fig_h))
-    if not draw_data:
-        fig._idd_preview = True  # noqa: SLF001 -- own convention; save_figure suffixes _preview
-    ax_map = fig.axes_by_name["map"]
-    ax_map.set_aspect(1.0, adjustable="box")  # lon/lat degrees draw equal; the box already matches
-    _assert_map_box_matches_extent(fig, ax_map, extent)
+    # the grid has set the map cell's aspect and the preview mark (_map_content)
+    _assert_map_box_matches_extent(fig, fig.axes_by_name["map"], extent)
     return fig
 
 
@@ -569,12 +667,16 @@ def map_facet(
             [
                 cell(
                     (0, j),
-                    paint(
-                        map_cell_painter,
-                        None,
+                    map_cell(
+                        p.get("gdf"),
+                        p.get("value_col"),
                         extent=extent,
-                        gdf=p.get("gdf"),
-                        value_col=p.get("value_col"),
+                        projection=proj,
+                        preview=preview,
+                        ocean=p.get("ocean", False),
+                        lakes=p.get("lakes", False),
+                        coastlines=p.get("coastlines", False),
+                        borders=p.get("borders", False),
                         raster=p.get("raster"),
                         raster_extent=p.get("raster_extent"),
                         cmap=p.get("cmap"),
@@ -586,14 +688,8 @@ def map_facet(
                         missing_color=p.get("missing_color"),
                         masked_color=p.get("masked_color"),
                         panel_letter=p.get("panel_letter"),
-                        ocean=_preview_ocean(p.get("ocean", False), preview=preview),
-                        lakes=not preview and p.get("lakes", False),
-                        coastlines=not preview and p.get("coastlines", False),
-                        borders=not preview and p.get("borders", False),
-                        draw_data=not preview,
                         **_cascade_styles(fig_styles, row, p),
                     ),
-                    projection=proj,
                     title=p.get("title"),
                     title_kwargs=merge_styles(
                         title_style, row.get("title_style"), p.get("title_style")
@@ -631,11 +727,8 @@ def map_facet(
         (len(heights), 1), outer_cells, height_ratios=ratios, margins=margins, hspace=hspace
     )
     fig = panel_grid(spec, figsize=(fig_width, fig_h))
-    if preview:
-        fig._idd_preview = True  # noqa: SLF001 -- own convention; save_figure suffixes _preview
+    # the grid has set each map cell's aspect and the preview mark (_map_content)
     for names, extent in map_names:
         for nm in names:
-            ax = fig.axes_by_name[nm]
-            ax.set_aspect(1.0, adjustable="box")
-            _assert_map_box_matches_extent(fig, ax, extent)
+            _assert_map_box_matches_extent(fig, fig.axes_by_name[nm], extent)
     return fig
