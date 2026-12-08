@@ -542,3 +542,36 @@ def test_facet_grid_sets_every_panels_scale_before_painting(share):
     fig = facet_grid(_DF, painter, col="country")
     assert seen[3:] == [("linear", "linear")] * 3
     plt.close(fig)
+
+
+def test_facet_grid_takes_each_panels_scale_from_a_function_of_the_panel():
+    seen: dict = {}
+
+    def painter(ax, df):
+        seen[df["country"].iloc[0]] = (ax.get_xscale(), ax.get_yscale())
+        return ax
+
+    fig = facet_grid(
+        _DF,
+        painter,
+        col="country",
+        xscale=lambda info: "log" if info["country"] == "a" else None,
+        yscale=lambda info: {"value": "log", "base": 2} if info["country"] == "c" else None,
+    )
+    assert seen == {"b": ("linear", "linear"), "a": ("log", "linear"), "c": ("linear", "log")}
+    plt.close(fig)
+
+
+def test_facet_grid_refuses_another_scale_on_a_panel_that_shares_the_axis():
+    def painter(ax, df):
+        return ax
+
+    with pytest.raises(ValueError, match="declare the scale on the first cell"):
+        facet_grid(
+            _DF,
+            painter,
+            col="country",
+            sharex=True,
+            xscale=lambda info: "log" if info["country"] == "a" else None,
+        )
+    plt.close("all")

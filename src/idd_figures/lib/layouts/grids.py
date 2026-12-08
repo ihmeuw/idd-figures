@@ -599,7 +599,9 @@ def facet_grid(
     projection object, e.g. a cartopy CRS) is applied to EVERY cell: required
     for facets of maps/ternaries, incompatible with axis sharing. ``xscale`` /
     ``yscale`` (a scale name such as ``"log"``, or a dict of ``Axes.set_xscale``
-    arguments) is every panel's axis scale, set before its painter runs.
+    arguments) is every panel's axis scale, set before its painter runs; a
+    callable ``info -> scale`` gives each panel its own (None leaves that
+    panel's scale as it is, linear). Panels that share an axis share its scale.
 
     Size. By default the figure is ``figsize`` ((12, 8) when None) with
     ``margins`` in figure fractions. With ``panel=(width, height)`` every panel
@@ -632,6 +634,9 @@ def facet_grid(
             return {}
         return panel_kwargs(info) if callable(panel_kwargs) else dict(panel_kwargs)
 
+    def scale(given, info):
+        return given(info) if callable(given) else given
+
     shape, places = _facet_places(
         data, row=row, col=col, row_order=row_order, col_order=col_order, ncol=ncol
     )
@@ -645,8 +650,8 @@ def facet_grid(
             sharey=_share_with(sharey, i, j),
             title=_facet_title(titles, info),
             title_kwargs=title_style,
-            xscale=xscale,
-            yscale=yscale,
+            xscale=scale(xscale, info),
+            yscale=scale(yscale, info),
         )
         for i, j, info in places
     ]
