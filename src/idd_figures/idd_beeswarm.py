@@ -325,11 +325,27 @@ def idd_beeswarm(
     this function makes the figure when it gets no ``ax``, calls the painter
     and shows. ``fig`` is kept for old call sites: the figure is ``ax``'s.
     """
-    from idd_figures.lib.painters.beeswarm import beeswarm_panel
+    from idd_figures.lib.painters.beeswarm import beeswarm_limits, beeswarm_panel
 
     if ax is None:
         fig, ax = plt.subplots(figsize=fig_size)
 
+    # The painter places the dots against the limits it finds: this function, its caller,
+    # sets them first.
+    ax.set(
+        **beeswarm_limits(
+            data,
+            category=x_var,
+            value=y_var,
+            category_order=x_var_order,
+            orient=orient,
+            one_sided=one_sided,
+            value_lim=ylim,
+            value_stretch=ylim_stretch,
+            margin=margin,
+            edge_pad=x_edge_pad,
+        )
+    )
     beeswarm_panel(
         ax,
         data,
@@ -340,11 +356,8 @@ def idd_beeswarm(
         category_order=x_var_order,
         orient=orient,
         one_sided=one_sided,
-        value_lim=ylim,
-        value_stretch=ylim_stretch,
         gap_fraction=gap_fraction,
         margin=margin,
-        edge_pad=x_edge_pad,
         marker=marker,
         draw_margin=draw_margin,
         # the category axis has always been left without a label

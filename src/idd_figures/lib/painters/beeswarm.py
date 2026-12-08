@@ -5,11 +5,13 @@ module draws them on a given Axes. ``idd_figures.idd_beeswarm.idd_beeswarm``
 (the figure-owning entry point) calls this painter, so there is one drawing
 implementation. The engine is imported when the painter is called.
 
-Unlike the other painters, this one sets the axes' limits: the engine works in
-pixels, so the limits, the axes' box and the figure's size must be final before
-the dots are placed. Changing any of them afterwards (a shared axis that widens
-the view, a figure resized after the fact) leaves the dots at the wrong size
-and spacing.
+The engine works in pixels, so the limits, the axes' box and the figure's size
+must be final before the dots are placed. The painter sets no limits: its
+caller sets them before calling it (``ax.set(**beeswarm_limits(df, ...))`` for
+the limits a beeswarm is usually given) and the painter reads them, raising when
+they are still automatic. Changing any of them afterwards (a shared axis that
+widens the view, a figure resized after the fact) leaves the dots at the wrong
+size and spacing.
 """
 
 from __future__ import annotations
@@ -17,7 +19,7 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
-__all__ = ["beeswarm_panel"]
+__all__ = ["beeswarm_limits", "beeswarm_panel"]
 
 
 def _category_slots(df, category, order):
@@ -31,21 +33,40 @@ def _category_slots(df, category, order):
     return names, df[category].map(slot_of).to_numpy()
 
 
-def _set_limits(
-    ax, values, slots, *, orient, one_sided, value_lim, value_stretch, margin, edge_pad
+def beeswarm_limits(
+    df,
+    *,
+    category,
+    value,
+    category_order=None,
+    orient="v",
+    one_sided=False,
+    value_lim=None,
+    value_stretch=0.2,
+    margin=0.5,
+    edge_pad=0.5,
 ):
-    """Fix both axes' limits: the engine measures the swarm in pixels against them."""
+    """The axes limits a beeswarm of ``df`` is placed in: ``{"xlim": ..., "ylim": ...}``.
+
+    ``beeswarm_panel`` measures its dots in pixels against the limits of the Axes
+    it is given, so its caller sets them first: ``ax.set(**beeswarm_limits(df,
+    ...))``. The value axis is ``value_lim``, or the data's range widened by
+    ``value_stretch`` of it on each side when None. The category axis runs
+    ``margin + edge_pad`` beyond the outer categories (0.15 on the unused side
+    when ``one_sided``). ``orient`` says which axis is which, as in the painter;
+    ``category_order``, ``one_sided`` and ``margin`` are the painter's too, and
+    the two calls are given the same ones.
+    """
+    values = df[value].to_numpy()
+    _names, slots = _category_slots(df, category, category_order)
     if value_lim is None:
         spread = values.max() - values.min()
         value_lim = (values.min() - value_stretch * spread, values.max() + value_stretch * spread)
     low_pad = 0.15 if one_sided else margin + edge_pad  # the unused side stays slim
     category_lim = (slots.min() - low_pad, slots.max() + margin + edge_pad)
     if orient == "v":
-        ax.set_ylim(value_lim)
-        ax.set_xlim(category_lim)
-    else:
-        ax.set_xlim(value_lim)
-        ax.set_ylim(category_lim)
+        return {"xlim": category_lim, "ylim": value_lim}
+    return {"xlim": value_lim, "ylim": category_lim}
 
 
 def _margin_lines(ax, slots, *, margin, orient, one_sided):
@@ -84,11 +105,8 @@ def beeswarm_panel(
     category_order=None,
     orient="v",
     one_sided=False,
-    value_lim=None,
-    value_stretch=0.2,
     gap_fraction=0.1,
     margin=0.5,
-    edge_pad=0.5,
     marker="o",
     alpha=None,
     draw_margin=False,
@@ -109,10 +127,10 @@ def beeswarm_panel(
     value, in order of first appearance; rows with a missing hue are not drawn);
     without it every dot takes ``color``.
 
-    ``value_lim`` fixes the value axis (the data's range widened by
-    ``value_stretch`` of it on each side when None). The category axis runs
-    ``margin + edge_pad`` beyond the outer categories (0.15 on the unused side
-    when ``one_sided``). Both limits are set here, before the dots are placed.
+    The dots are placed against the limits ``ax`` has when the painter is
+    called, so both axes' limits must be set before it: by the caller, with
+    :func:`beeswarm_limits` for the usual ones. An Axes whose limits are still
+    automatic raises. The painter names the category ticks and sets no limit.
     ``draw_margin`` draws the margin lines the dots are fitted to.
 
     ``engine`` passes to ``idd_beeswarm.find_optimal_s`` verbatim: ``method``,
@@ -122,19 +140,15 @@ def beeswarm_panel(
     """
     from idd_figures.idd_beeswarm import SCATTER_LW, find_optimal_s
 
+    if ax.get_autoscalex_on() or ax.get_autoscaley_on():
+        msg = (
+            "beeswarm_panel places its dots against the axes' limits, and these are still "
+            "automatic: set both before calling it, e.g. "
+            "ax.set(**beeswarm_limits(df, category=..., value=...))"
+        )
+        raise ValueError(msg)
     values = df[value].to_numpy()
     names, slots = _category_slots(df, category, category_order)
-    _set_limits(
-        ax,
-        values,
-        slots,
-        orient=orient,
-        one_sided=one_sided,
-        value_lim=value_lim,
-        value_stretch=value_stretch,
-        margin=margin,
-        edge_pad=edge_pad,
-    )
     size, placed, _extent, _history = find_optimal_s(
         slots,
         values,
