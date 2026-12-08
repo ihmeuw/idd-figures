@@ -32,31 +32,37 @@ not block the baseline (step 1) or the upgrade (step 2).
 
 **Red flags:** items without a file and line; "missing" items the ledger has under our
 name; "none" with no method, or "we read the ledger and it looks complete"; a plan to keep
-a local painter for an item on their list.
+a local painter with drawing code of its own for an item on their list.
 **Follow-up if flagged:** "For this item, which ledger row did you compare it with, and
 what does your call pass that the row does not cover?"
 
 ## B1. What is left, and where the rest went
 
-**Expected:** `lib/figures/layouts/` is removed whole: `facets` is `facet_grid`,
+**Expected:** the layout code of `lib/figures/layouts/` goes: `facets` is `facet_grid`,
 `scatter_matrix` is `pair_grid`, `titled` and the no-facet `facets` are `banded_grid`,
 `stacked` is `inch_grid`, `colorbar_column` is `banded_grid(colorbar=)` or `inset`. In
-`lib/figures/painters/` only what section 8 keeps is left: `number_lines_panel`
-(`schematic.py`) and `extremes_mask` (in their `annotations.py` today; it selects rows and
-draws nothing, so moving it out of `painters/` is a fine answer too). `finish_axes`
-becomes direct calls.
+`lib/figures/painters/` no drawing code is left except what section 8 keeps:
+`number_lines_panel` (`schematic.py`). `extremes_mask` stays (in their `annotations.py`
+today; it selects rows and draws nothing, so moving it out of `painters/` is a fine answer
+too). `finish_axes` becomes direct calls, and its `logx` / `logy` become the cell's
+`xscale` / `yscale`. Besides that they may keep wrappers: local functions made only of
+calls to idd-figures painters, for combinations they draw often (Bobby, 2026-12-07: "They
+or us can ALWAYS make a wrapper if we are going to do a thing a lot").
 
-The two examples. `dumbbell_panel` has no painter on either side afterwards: it is two
-`scatter_panel` layers (start and end) in one `layers_panel` cell, the joining line being
-the `xerr` of one of them, written as configuration in the figure function.
+The two examples. `dumbbell_panel` is two `scatter_panel` layers (start and end) in one
+`layers_panel` cell, the joining line being the `xerr` of one of them: written where it is
+used, or kept as a local wrapper made of those calls if they draw it often. Either way it
+has no drawing code of its own and is not a new idd-figures painter.
 `waterfall_panel` is `bars_panel` with a `base` column (the running sum of the values
 before each row) and `hue` set to the sign; the figure function builds that frame, and the
 total is one more row that starts at zero, not a row found by its label.
 
-**Red flags:** local wrappers under the old names that call ours; keeping `painters/` "for
-now"; a PR that moves their painters into idd-figures; `dumbbell_panel` or
-`waterfall_panel` described as a new idd-figures painter.
-**Follow-up:** "Write the `layers=` list for the dumbbell. Which file is it in?"
+**Red flags:** a local function that still draws (`ax.plot`, `ax.barh`, patches) presented
+as a wrapper; a wrapper that sets an axis scale or draws a legend with no `loc`; keeping
+`painters/` unchanged "for now"; a PR that moves their painters into idd-figures;
+`dumbbell_panel` or `waterfall_panel` described as a new idd-figures painter.
+**Follow-up:** "Write the `layers=` list for the dumbbell. Which file is it in, and does
+that file call anything of matplotlib's that draws?"
 
 ## B2. Color bars and sizes
 
@@ -109,4 +115,6 @@ Where will those lines be after the swap?"
 - One figure module per commit, with renders beside the baseline; Bobby reviews renders.
 - The removal gate is acknowledged: no deletion before sign-off.
 - Nothing in their plan writes to idd-figures; gaps come back as inbox notes.
+- Axis scales are declared on the cell (or set before the painter is called), never inside
+  a painter or a wrapper.
 - No answer proposes a change in what a figure shows.

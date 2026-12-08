@@ -18,10 +18,10 @@ difference between your code and ours is that yours breaks a written standard, y
 changes; the plotly page is in scope.
 
 The idd-figures side of that is built. This order is your side: your figure functions call
-idd-figures' painters and layouts, your local `lib/figures/painters/` and
-`lib/figures/layouts/` packages are removed, and the practices in the ledger's section 7
-change. The order changes how your figures are drawn. It does not change what any figure
-shows.
+idd-figures' painters and layouts, the drawing and layout code in your local
+`lib/figures/painters/` and `lib/figures/layouts/` is removed, and the practices in the
+ledger's section 7 change. The order changes how your figures are drawn. It does not change
+what any figure shows.
 
 ## 1. Orient: read these first, in this order
 
@@ -82,12 +82,20 @@ are accounted for.
 ## 3. What you need to know
 
 - **A painter draws marks on the Axes it is given and returns it.** It makes no Figure,
-  saves nothing, and draws no legend, reference line or axis scale as a side option. Those
-  are separate calls on the same Axes: `axes_legend(ax, loc=...)`, `reference_lines`,
-  `corner_text`, `ax.set_xscale`.
+  saves nothing, and takes no `legend=`, `ref_lines=`, `logx=` or `logy=`. A legend and
+  reference lines are separate calls on the same Axes: `axes_legend(ax, loc=...)` with a
+  named `loc` (`"best"` raises), `reference_lines`, `corner_text`.
+- **The axis scale belongs to the cell, not the painter.** `cell(..., xscale="log")`,
+  `facet_grid(..., xscale="log")`, or `ax.set_xscale` by whoever makes the Axes, before
+  the painter is called. A painter never sets a scale; `histogram_panel` and
+  `hexbin_panel` read it and bin evenly in log space.
 - **A grid cell holds one painter call.** A panel that needs several is one `layers_panel`
   cell: `paint(layers_panel, df, layers=[(painter, kwargs), ...])`. The composition is
-  configuration in your figure function. No local painter is written for it.
+  configuration in your figure function.
+- **A wrapper is fine where you draw the same combination often.** It is a local function
+  made of calls to idd-figures painters, with no drawing code of its own (`ax.plot`,
+  `ax.bar`, patches) and no scale set inside it. A one-off combination is written where
+  it is used.
 - **Frames are tidy.** The new painters take one row per mark (`x`, `value`, `hue`), as
   `lines_panel` does. Where yours took a wide frame (one column per part), the figure
   function melts it.
@@ -143,19 +151,19 @@ are accounted for.
    passes `post_script=HOVER_SCRIPT` from that module. plotly comes from your `analysis`
    group as it does today. Compare the page with today's: the same traces, the same
    tooltip text, the highlight on hover.
-5. **STOP: removal gate.** When nothing imports from `lib/figures/painters/` or
-   `lib/figures/layouts/` except what section 8 keeps, show Bobby the files and tests you
-   would delete and the renders beside the baseline. Delete only after he signs off.
+5. **STOP: removal gate.** When no drawing or layout code is left in
+   `lib/figures/painters/` or `lib/figures/layouts/` except what section 8 keeps, show
+   Bobby the files and tests you would delete, the wrappers you would keep, and the
+   renders beside the baseline. Delete only after he signs off.
 6. **Report.** For each figure: does it show what the baseline shows (yes or no), and what
    differs in appearance. Then anything you could not express with idd-figures.
 
 **Rules for the whole task.**
 
 - Something idd-figures lacks comes back as a note for its inbox, through Bobby. It does
-  not become a local painter, a local wrapper that puts an option back, or a change to
-  idd-figures.
-- No wrapper modules. A figure function imports a painter from where it lives in
-  `idd_figures`.
+  not become a local painter with drawing code of its own, or a change to idd-figures.
+- No module re-exports idd-figures names. A figure function, or a wrapper, imports a
+  painter from where it lives in `idd_figures`.
 - An item the ledger marks "Claude's call" is Bobby's to overrule. If he overrules one,
   that part of this order changes; ask him, do not work around it.
 

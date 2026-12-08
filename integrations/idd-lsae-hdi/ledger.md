@@ -82,7 +82,10 @@ frames (one column per part); the figure function melts (section 7).
 A panel that needs more than one painter call is one `layers_panel` cell
 (`lib/painters/layers.py`): `paint(layers_panel, df, layers=[(painter, kwargs), ...])`, each
 layer optionally with its own frame or a function of the cell's frame. The composition is
-configuration in the figure function; no painter is written for it. A categorical axis is
+configuration in the figure function; no painter is written for it. A consumer that draws
+the same composition often may wrap it in a local function made of these calls (Bobby,
+2026-12-07: "They or us can ALWAYS make a wrapper if we are going to do a thing a lot");
+such a function has no drawing code of its own. A categorical axis is
 `colors.category_codes(values, order)` for the positions plus `ax.set_yticks` /
 `ax.set_xticks` for the names.
 
@@ -133,7 +136,7 @@ title cell. All in `lib/layouts/grids.py` now:
 
 | Theirs | Here | Differences to carry over |
 |---|---|---|
-| `facets` | `facet_grid` with `row_order` / `col_order`, `sharex` / `sharey` = `"row"` or `"col"`, `tick_labels="outer"`, `xlabel` / `ylabel` (outer panels only), `panel=(w, h)` inches, `margins_in`, and the bands `title`, `legend`, `colorbar` with `title_h`, `legend_h`, `colorbar_w`, `panel_title_h` | the default order is sorted, so pass the order; `titles=True` for the joined values (None is no titles); panels are named `"{i}_{j}"`, not `"panel:{i}_{j}"`; `legend_handles=` is `legend=`; `mappable=` + `colorbar_label=` is `colorbar=colorbar(mappable, label=...)`; hidden inner tick labels are opt-in (`tick_labels="outer"`) |
+| `facets` | `facet_grid` with `row_order` / `col_order`, `sharex` / `sharey` = `"row"` or `"col"`, `tick_labels="outer"`, `xscale` / `yscale`, `xlabel` / `ylabel` (outer panels only), `panel=(w, h)` inches, `margins_in`, and the bands `title`, `legend`, `colorbar` with `title_h`, `legend_h`, `colorbar_w`, `panel_title_h` | the default order is sorted, so pass the order; `titles=True` for the joined values (None is no titles); panels are named `"{i}_{j}"`, not `"panel:{i}_{j}"`; `legend_handles=` is `legend=`; `mappable=` + `colorbar_label=` is `colorbar=colorbar(mappable, label=...)`; hidden inner tick labels are opt-in (`tick_labels="outer"`) |
 | `facets` with neither `col` nor `row` (one panel under a legend row) | `banded_grid(paint(...), body_size=..., legend=...)` | |
 | `facets(legend_handles="panels")` | not offered: no call in their `src` uses it; handles are built with `style.legend_handles` | |
 | `scatter_matrix` | `pair_grid` | the scatters of a row share y here (theirs hid the inner tick labels of axes that were not linked) |
@@ -185,9 +188,10 @@ because they are what their working page does; rounding is `decimals`, off by de
 | What | Where in their tree | Why |
 |---|---|---|
 | Color bars drawn with `fig.colorbar(..., ax=ax)` (with or without `shrink=`, `pad=`) | `lib/figures/composition.py`, `levels.py` (two), `scatter.py`, `loss.py` | DECISIONS 2026-08-02: no space-stealing color bars; a bar is a grid cell (`colorbar(mappable)` or `bin_legend_panel`) |
-| A legend drawn with no `loc` (matplotlib's `"best"`) | their `axes_legend` with `legend=True`; `lib/figures/scatter.py` | DECISIONS 2026-08-02 names `loc="best"`; pass an explicit `loc` (`axes_legend` here requires one) |
+| A legend drawn with no `loc` (matplotlib's `"best"`) | their `axes_legend` with `legend=True`; `lib/figures/scatter.py` | DECISIONS 2026-08-02 names `loc="best"`; pass an explicit `loc` (`axes_legend` here requires one). Confirmed by Bobby, 2026-12-07 |
 | Mappable read from `ax.collections[-1]` / `ax.images[-1]` | figure functions listed above | not a written rule; the index depends on draw order. Pass `norm` and build `ScalarMappable(norm, cmap)` from the same two objects |
-| `legend=`, `ref_lines=`, `logx=`, `logy=` passed into painters | most of their local painters | here painters draw marks; a legend, reference lines and an axis scale are separate calls on the same Axes (`axes_legend`, `reference_lines`, `ax.set_xscale`). `scatter_panel` keeps its existing `ref_lines`. (Claude's call.) |
+| `legend=` and `ref_lines=` passed into painters | most of their local painters | a legend and reference lines are separate calls on the same Axes (`axes_legend` with a named `loc`, `reference_lines`); in a grid, layers of a `layers_panel` cell. `scatter_panel` keeps its existing `ref_lines`. Bobby's ruling, 2026-12-07; the rewriting this asks of them is not a consideration |
+| `logx=`, `logy=` passed into painters | most of their local painters, through `finish_axes` | the scale belongs to the cell: `cell(..., xscale="log")`, `facet_grid(xscale=...)`, or `ax.set_xscale` by whoever makes the Axes, before the painter is called. A painter never sets it; `histogram_panel` and `hexbin_panel` read it and bin evenly in log space. Bobby's ruling, 2026-12-07 |
 | The median line of a histogram | `histogram_panel(median=True)` | the painter computes no statistic; which weighted median is drawn is a method choice that belongs to the caller. Compute it and pass it to `reference_lines(v=[...])` |
 | The clip note of a histogram | `histogram_panel(clip_note=True)` | count the values outside the edges in the figure function and write them with `corner_text` in a named corner |
 | Wide frames (one column per part) for bars, areas and pies; a matrix for the heatmap | `stacked_bars_panel(parts=...)`, `grouped_bars_panel(series=...)`, `stacked_area_panel(parts=...)`, `pie_row_panel(parts=...)`, `heatmap_panel(df)` | the painters here are tidy (`x`, `value`, `hue`; `x`, `y`, `value` for the heatmap), as `lines_panel` is; melt the frame (their heatmap wrapper already accepts the long form) |
@@ -206,7 +210,7 @@ because they are what their working page does; rounding is `decimals`, off by de
 |---|---|
 | `number_lines_panel` (the number-line schematic) | Bobby, 2026-12-07 (as recorded in their DECISIONS): "we will not ask them to add it" |
 | `extremes_mask` | selects rows; it draws nothing |
-| `finish_axes` | replaced by direct calls (axis labels are painter options here; scales and legends are the caller's) |
+| `finish_axes` | replaced by direct calls (axis labels are painter options here; the scale is the cell's; a legend is `axes_legend`) |
 
 ## 9. Status
 
@@ -216,6 +220,7 @@ because they are what their working page does; rounding is `decimals`, off by de
 | B | the other painters of section 2; `interval_bars(capsize=)`; `per_series` | built and tested: a40ed81 (`per_series`, caps, type fixes), d55330a (`bars_panel`), ba03fbb (histogram, areas, pies, heatmap, hexbin), 5f5271d (ternary arrows) |
 | C | section 5 | built and tested: db85151. The 19 layout figures of `lib/examples.py` and `lib/guides.py` render pixel for pixel as before |
 | D | section 6 | built and tested: f520361 (`trajectory_explorer`, `HOVER_SCRIPT`, the `interactive` extra). The page writer is not built: its interface is Bobby's to settle |
+| Rulings | Bobby's rulings on the items marked "Claude's call", from 2026-12-07 | legends, reference lines and scales: e2803e5 (`xscale` / `yscale` on the cell and on `facet_grid`; `histogram_panel` and `hexbin_panel` bin on the scale of the Axes they are given). Still to be ruled on: tidy or wide frames, statistics in painters, measured figure growth, `facet_grid` defaults |
 
 Nothing in idd-lsae-hdi has been changed or run from here. Their figures have not been
 redrawn on these painters; that is the work order's job (`handoff_round2.md`).
