@@ -90,6 +90,8 @@ different layers, or drawn by a different artist (a 2-point line and a segment o
 | `composition.py` | 18 triangle of shares, 19 trajectory arrows | cfd9788 | 9 | every form is now on a ternary Axes, so the records cannot be compared; a dump mapped to one plane agrees in all 9: dots, colors, edges, markers, arrows, labeled rows, off-frame note |
 | `maps.py`, `spec_maps.py`, `linked.py` (`transform_anatomy.py` needed no edit) | 1 choropleth, 2 and 3 spec maps, 4 anatomy, 5 and 34 linked | eadfe8e | 28 | pixels: 23 identical to the baseline; 1 (the hatched map) has the layout's frame; 1 (type 34 with a title) is 0.3 in taller; 3 differ only in the corner note and the title's place, both logged under earlier modules |
 | `aid_explorer.py`, `schematic.py` | 17 plotly explorer, 35 number lines | bace931, 6cbdc0d | 4 | 17: the data written into the page are byte-equal; 35: pixels identical (the titled case differs in the title's place) |
+| `dispersion.py`, `aid_explorer.py`, `levels.py`, `layout.py` on idd-figures' order rule | 15, 16, 17, 26 | 03182a5 | 140 (all) | pixels: 137 of 138 identical to the run at bace931; 1 (type 15 with year labels) has a label over another unit's marker; the explorer pages' data equal |
+| `linked.py`, `transform_anatomy.py`, `maps.py`, `spec_maps.py` on `map_cell` | 4, 5, 34 (2, 3 for the extent helper) | eaccc16 | 140 (all) | pixels identical |
 
 ### loss.py
 
@@ -356,6 +358,36 @@ names (type 10 bins, 26 horizontal, 32 default), for a y label beside wide tick 
 - `helpers.legend_options`: `legend=True` / `False` raise a TypeError that names the three
   values (None, a place, `axes_legend` arguments); they used to fail on a dict update.
 
+### After the module phase (2026-12-08): the order rule and the map cell
+
+Two rulings of Bobby's on what the port found (DECISIONS 2026-12-08), built in idd-figures
+(aec5a1a, d4cf5b0) and taken up in their tree on a lock at d4cf5b0.
+
+- One default order. A painter or layout given no order takes its series, groups,
+  categories and facets where they first appear in the rows (`frames.level_order`); nothing
+  is sorted. `hue_order` (lines, bars, areas, pies, scatter), `row_order` / `col_order`
+  (`facet_grid`) and the paths of `trajectory_panel` and `trajectory_explorer` used to fall
+  back to the sorted values. The path painters take `group_order`; the beeswarm's `order` is
+  `category_order`. Their wrappers already passed an order wherever one mattered: with only
+  the renamed argument changed, all 138 pictures were pixel-identical under the new rule.
+- `dispersion._paths` (03182a5): one `trajectory_panel` call for all paths of a panel, one
+  `interval_bars` and one `point_labels` call colored by unit (`hue=`), where there was one
+  of each per unit. Appearance: a year label is now drawn over every path marker; the loop
+  drew it under the markers of the units after its own. 50 pixels in one driver case
+  (`t15__background_lines_marks`; crops in `crops/paths_layer_*.png`).
+- `plot_aid_explorer` passes `group_order=sorted(unit ids)`, the trace order the page had.
+  `layout.facets` takes its facet keys from `level_order`.
+- A map as a cell of any grid: `layouts.maps.map_cell(gdf, value_col, cmap=, norm=, ...)`.
+  A cell's content can ask its cell for a projection, an aspect and the preview mark
+  (`Paint.projection` / `aspect` / `preview`); the grid applies them. `map_panel` and
+  `map_facet` build their map cells through the same function, so the aspect and the
+  preview mark are set in one place. `geometry.bounds_extent` is the extent of a frame.
+- Their three mixed figures (eaccc16) call `map_cell` with the house ocean and missing
+  color. Removed from `maps.py`: `map_content`, `finish_map_cells` (which wrote
+  `fig._idd_preview`) and `bounds_extent`. No notebook or document of theirs used them.
+- Checks at eaccc16: their suite 1597 passed, 7 skipped; mypy clean; all 140 driver cases
+  drawn (`map_cell/` in the scratch label), nothing past a figure's edge.
+
 ## State at the end of the module phase
 
 - No figure function imports their local painters or layouts except `schematic.py`, which
@@ -405,14 +437,14 @@ import. What still imports them is the 16 files of `at_removal.tsv`.
 
 For idd-figures:
 
-- A map cell in a grid of one's own. `map_facet` and `map_panel` hold the aspect of their
-  map cells and mark a preview figure; a `grid` with a `projection=PlateCarree()` cell has
-  no public call for either, so their `finish_map_cells` sets the aspect and writes
-  `fig._idd_preview` itself.
-- `trajectory_panel` draws its groups in sorted order and has no order option; their path
-  wrapper calls it once per unit to keep the frame's order.
+- Closed 2026-12-08: a map cell in a grid of one's own (`map_cell`), and the order of the
+  paths (`group_order`, and the rows' order as the one default).
+- `range_bars_panel` still ranks its groups by the end-year median: a default order that
+  is neither given nor the rows'. Left as it was; raised with Bobby.
 - `bars_panel` with `lo` / `hi` calls `interval_bars` for every hue level, also for a level
   whose ends are all missing: an empty layer, nothing drawn. It could skip the call.
+- There is no changelog: a consumer that bumps its lock learns of the new default order
+  from the commit message of aec5a1a only.
 
 For Bobby, in their repo:
 
