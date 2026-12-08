@@ -33,7 +33,7 @@ def test_pair_col_names_the_column_that_tells_the_two_bars_apart():
     fig, ax = plt.subplots()
     out = range_bars_panel(ax, _STATS, values_df=_VALUES, **_KW)
     assert out is ax
-    # two groups x two bars: one range line each (plus none for the absolute form)
+    # two groups x two bars: one range line each
     assert len(ax.lines) == 4
     assert [t.get_text() for t in ax.get_xticklabels()] == ["1", "2"]  # as the rows list them
     plt.close(fig)
@@ -97,13 +97,39 @@ def test_a_frame_without_the_name_column_is_labelled_by_group_id():
     plt.close(fig)
 
 
-def test_name_col_names_the_ticks_as_the_painter_always_drew_them():
-    fig, ax = plt.subplots()
-    range_bars_panel(ax, _STATS, name_col="label", **_KW)
-    ticks = ax.get_xticklabels()
+def test_name_col_names_the_ticks_and_the_painter_styles_none_of_them():
+    fig, (plain, drawn) = plt.subplots(1, 2)
+    plain.set_xticks([0, 1], ["a", "b"])
+    range_bars_panel(drawn, _STATS, name_col="label", **_KW)
+    ticks = drawn.get_xticklabels()
     assert [t.get_text() for t in ticks] == ["one", "two"]
-    assert ticks[0].get_rotation() == 90
-    assert ticks[0].get_fontsize() == 8
+    assert list(drawn.get_xticks()) == [0, 1]
+    untouched = plain.get_xticklabels()[0]
+    assert ticks[0].get_rotation() == untouched.get_rotation() == 0
+    assert ticks[0].get_fontsize() == untouched.get_fontsize()
+    plt.close(fig)
+
+
+def test_the_painter_sets_no_limit_and_no_scale():
+    fig, (linear, log2) = plt.subplots(1, 2)
+    log2.set_yscale("log", base=2)  # whoever makes the Axes sets its scale
+    for ax in (linear, log2):
+        range_bars_panel(ax, _STATS, values_df=_VALUES, **_KW)
+        assert ax.get_autoscalex_on()
+        assert ax.get_autoscaley_on()
+    assert linear.get_yscale() == "linear"
+    assert linear.get_ylim()[0] > 0  # the y-axis is not pulled down to 0
+    assert log2.get_yscale() == "log"
+    plt.close(fig)
+
+
+def test_the_values_are_drawn_as_given_and_relative_is_not_an_option():
+    fig, ax = plt.subplots()
+    range_bars_panel(ax, _STATS, **_KW)
+    ends = [tuple(line.get_ydata()) for line in ax.lines]
+    assert ends == [(1.0, 3.0), (2.0, 5.0), (2.0, 4.0), (3.0, 9.0)]  # lo to hi, undivided
+    with pytest.raises(TypeError, match="relative"):
+        range_bars_panel(ax, _STATS, **{**_KW, "relative": True})
     plt.close(fig)
 
 
@@ -135,14 +161,12 @@ def test_bar_styles_reach_the_marks():
     plt.close(fig)
 
 
-def test_ylabel_labels_both_forms_and_relative_keeps_its_default():
-    fig, (absolute, relative, named) = plt.subplots(1, 3)
-    range_bars_panel(absolute, _STATS, ylabel="years", **_KW)
-    range_bars_panel(relative, _STATS, relative=True, **_KW)
-    range_bars_panel(named, _STATS, relative=True, ylabel="ratio", **_KW)
-    assert absolute.get_ylabel() == "years"
-    assert relative.get_ylabel() == "relative to group mean"
-    assert named.get_ylabel() == "ratio"
+def test_ylabel_labels_the_y_axis_and_none_leaves_it_bare():
+    fig, (named, bare) = plt.subplots(1, 2)
+    range_bars_panel(named, _STATS, ylabel="years", **_KW)
+    range_bars_panel(bare, _STATS, **_KW)
+    assert named.get_ylabel() == "years"
+    assert bare.get_ylabel() == ""
     plt.close(fig)
 
 

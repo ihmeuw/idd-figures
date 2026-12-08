@@ -1,4 +1,4 @@
-"""Bar painters: bars from a base (``bars_panel``) and ranked range bars.
+"""Bar painters: bars from a base (``bars_panel``) and paired range bars.
 
 ``bars_panel`` draws one bar per row of a tidy frame: a category on one axis, a
 value on the other, an optional ``hue`` whose bars are stacked or set side by
@@ -6,11 +6,12 @@ side within each category's slot. A waterfall is the same painter with a
 ``base`` column (each bar starts where the one before ended), so it has no
 painter of its own.
 
-``range_bars_panel`` draws ranked within-group range bars comparing two
-snapshots (dispersion). Each group gets a start-year and end-year bar: line =
-min->max, short tick = mean, diamond = median, optional faint jittered dots =
-the detailed units. Groups are ordered by end-year median. Indicator-generic:
-column names and the colour-by key are parameters. Its data contract:
+``range_bars_panel`` draws within-group range bars comparing two snapshots
+(dispersion). Each group gets a start-year and end-year bar: line = min->max,
+short tick = mean, diamond = median, optional faint jittered dots = the
+detailed units. The groups run in the order given; the painter computes
+nothing and sets no limit, scale or tick style. Indicator-generic: column
+names and the colour-by key are parameters. Its data contract:
 ``stats_df`` is long with columns ``[group_col, pair_col, "lo", "hi", "med",
 "mean"]`` (``pair_col`` is ``"year_id"`` unless given) and (optionally) the
 ``name_col`` and ``color_by`` columns. ``values_df`` (optional) holds the
@@ -213,23 +214,18 @@ def _draw_bar(
     *,
     edgecolor,
     med_color,
-    transform=None,
     lw=7,
     bw=0.38,
     mean_lw=2.0,
     med_s=28,
 ):
-    if transform:
-        lo, hi, med, mean = lo / transform, hi / transform, med / transform, mean / transform
     ax.plot([xpos, xpos], [lo, hi], color=edgecolor, solid_capstyle="round", lw=lw, zorder=2)
     ax.hlines(mean, xpos - bw / 2, xpos + bw / 2, color=edgecolor, lw=mean_lw, zorder=3)
     ax.scatter(xpos, med, marker="D", s=med_s, color=med_color, zorder=4)
 
 
-def _draw_dots(ax, xpos, values, color, *, rng, transform=None, bw=0.38, s=3, alpha=0.15):
+def _draw_dots(ax, xpos, values, color, *, rng, bw=0.38, s=3, alpha=0.15):
     v = np.asarray(values, dtype="float64")
-    if transform:
-        v = v / transform
     jitter = (rng.random(len(v)) - 0.5) * bw * 0.7
     ax.scatter(
         np.full(len(v), xpos) + jitter,
@@ -251,7 +247,6 @@ def range_bars_panel(
     group_order=None,
     color_by=None,
     colors=None,
-    relative=False,
     values_df=None,
     value_col="value",
     grey="#BDBDBD",
@@ -282,17 +277,24 @@ def range_bars_panel(
 
     ``years`` is the ``(start, end)`` pair of values of ``pair_col`` (the column
     that tells a group's two bars apart; years by default, any two-level column
-    otherwise). With ``relative=True`` everything is divided by that group-year's
-    mean and the y-axis is log2 (vs the group mean).
+    otherwise).
 
     ``bar_width`` is the width of the mean tick and of the dots' jitter;
     ``pair_offset`` is each bar's distance from its group's tick (None:
     ``bar_width / 2 + 0.02``). ``bar_lw`` and ``mean_lw`` are the line widths of
     the range and of the mean tick in points, ``med_s`` the median diamond's
-    size, ``dot_s`` / ``dot_alpha`` the unit dots' size and opacity. The tick
-    labels are the ``name_col`` values (the group ids when the frame lacks that
-    column), upright at 8 points as this painter has always drawn them. ``ylabel`` labels
-    the y-axis (None: no label, or "relative to group mean" when ``relative``).
+    size, ``dot_s`` / ``dot_alpha`` the unit dots' size and opacity. The groups
+    sit at 0, 1, 2, ... and their ticks are named by the ``name_col`` values
+    (the group ids when the frame lacks that column). ``ylabel`` labels the
+    y-axis (None: no label).
+
+    The painter draws the values as given and sets no limit, scale or tick
+    style. A caller who wants the bars relative to the group's mean divides
+    ``lo``, ``hi``, ``med``, ``mean`` and the unit values by it, declares the
+    log scale on the cell (``yscale={"value": "log", "base": 2}``) and adds the
+    line at 1 with ``reference_lines``; a caller who wants the y-axis from 0, the
+    names turned upright or the x-axis trimmed to the groups sets that on the
+    Axes (``exemplar_range_bars_two_panel`` does all of it).
     """
     colors = colors or {}
     y0, y1 = years
@@ -330,7 +332,6 @@ def range_bars_panel(
                     dot_lookup.get((gid, year), []),
                     edge,
                     rng=rng,
-                    transform=row[f"mean_{year}"] if relative else None,
                     bw=bar_width,
                     s=dot_s,
                     alpha=dot_alpha,
@@ -345,26 +346,17 @@ def range_bars_panel(
                 row[f"mean_{year}"],
                 edgecolor=edge,
                 med_color=med_color,
-                transform=row[f"mean_{year}"] if relative else None,
                 lw=bar_lw,
                 bw=bar_width,
                 mean_lw=mean_lw,
                 med_s=med_s,
             )
 
-    ax.set_xticks(x)
-    labels = wide[name_col] if name_col in wide.columns else wide.index
-    ax.set_xticklabels(labels, rotation=90, fontsize=8)
-    ax.set_xlim(-0.7, len(wide) - 0.3)
-    if relative:
-        ax.set_yscale("log", base=2)
-        ax.set_ylim(0.25, 4)
-        ax.axhline(1, color="k", lw=0.8, ls="--")
-        ax.set_ylabel("relative to group mean" if ylabel is None else ylabel)
-    else:
-        ax.set_ylim(0, None)
-        if ylabel is not None:
-            ax.set_ylabel(ylabel)
+    _category_ticks(
+        ax, wide[name_col] if name_col in wide.columns else wide.index, horizontal=False
+    )
+    if ylabel is not None:
+        ax.set_ylabel(ylabel)
     return ax
 
 

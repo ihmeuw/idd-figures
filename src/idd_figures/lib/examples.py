@@ -10,6 +10,7 @@ cross-repo palette reconciliation is a separate task.
 
 from __future__ import annotations
 
+import matplotlib.pyplot as plt
 import numpy as np
 from matplotlib.lines import Line2D
 
@@ -17,7 +18,9 @@ from idd_figures.lib import example_data as ed
 from idd_figures.lib.frames import panel_slice
 from idd_figures.lib.layouts.grids import cell, facet_grid, grid, label, legend, paint, panel_grid
 from idd_figures.lib.numbers import shared_scale
+from idd_figures.lib.painters.annotations import reference_lines
 from idd_figures.lib.painters.bars import range_bars_panel
+from idd_figures.lib.painters.layers import layers_panel
 from idd_figures.lib.painters.lines import lines_panel, plot_lines
 from idd_figures.lib.painters.scatter import plot_scatter, scatter_panel
 from idd_figures.lib.painters.trajectory import plot_trajectory
@@ -216,10 +219,15 @@ def exemplar_trajectory(df=None):
 
 
 def exemplar_range_bars_two_panel(stats_df=None, values_df=None):
-    """Two-panel dispersion: absolute range bars (top) + log2 relative (bottom)."""
+    """Two-panel dispersion: absolute range bars (top) + log2 relative (bottom).
+
+    The painter draws what it is given, so everything else is done here, as a
+    caller does it: the ranking, the division by the group's mean, the log2
+    scale (declared on the cell), the line at 1 (a layer), the limits and the
+    upright names.
+    """
     if stats_df is None:
         stats_df, values_df = ed.make_dispersion_stats()
-    # the painter draws the groups as the rows list them: ranking is the caller's
     ranked = stats_df[stats_df["year_id"] == 2023].sort_values("med")["A0_location_id"]
     common = {
         "group_col": "A0_location_id",
@@ -228,12 +236,31 @@ def exemplar_range_bars_two_panel(stats_df=None, values_df=None):
         "color_by": "super_region_name",
         "colors": SR_COLORS,
     }
+    statistics = ["lo", "hi", "med", "mean"]
+    over_mean = stats_df.assign(**{s: stats_df[s] / stats_df["mean"] for s in statistics})
+    relative = [
+        (range_bars_panel, {**common, "ylabel": "relative to group mean"}),
+        (reference_lines, {"h": 1, "color": "k", "zorder": 2}),
+    ]
     cells = [
         cell((0, 0), paint(range_bars_panel, stats_df, values_df=values_df, **common), name="abs"),
-        cell((1, 0), paint(range_bars_panel, stats_df, relative=True, **common), sharex="abs"),
+        cell(
+            (1, 0),
+            paint(layers_panel, over_mean, layers=relative),
+            name="rel",
+            sharex="abs",
+            yscale={"value": "log", "base": 2},
+        ),
     ]
     spec = grid((2, 1), cells, height_ratios=[3, 1], hspace=0.08, margins={"bottom": 0.16})
-    return panel_grid(spec, figsize=(8, 10))
+    fig = panel_grid(spec, figsize=(8, 10))
+    absolute, below = fig.axes_by_name["abs"], fig.axes_by_name["rel"]
+    absolute.set_xlim(-0.7, len(ranked) - 0.3)  # the two panels share the x-axis
+    absolute.set_ylim(0, None)
+    below.set_ylim(0.25, 4)
+    for ax in (absolute, below):
+        plt.setp(ax.get_xticklabels(), rotation=90, fontsize=8)
+    return fig
 
 
 def exemplar_nested_grid(panel_data=None, *, figsize=(12, 11)):
