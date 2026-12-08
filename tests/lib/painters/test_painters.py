@@ -6,7 +6,7 @@ import pytest
 from idd_figures.lib import example_data as ed
 from idd_figures.lib.painters.bars import range_bars_panel
 from idd_figures.lib.painters.lines import lines_panel, plot_lines
-from idd_figures.lib.painters.scatter import scatter_panel
+from idd_figures.lib.painters.scatter import plot_scatter
 from idd_figures.lib.painters.trajectory import trajectory_panel
 
 
@@ -66,11 +66,9 @@ def test_lines_band_color_override():
     plt.close(fig)
 
 
-def test_scatter_ref_lines_and_shade():
+def test_plot_scatter_ref_lines_and_shade():
     df = ed.make_left_behind_df(n=20)
-    fig, ax = plt.subplots()
-    scatter_panel(
-        ax,
+    ax = plot_scatter(
         df,
         x="x",
         y="y",
@@ -79,7 +77,8 @@ def test_scatter_ref_lines_and_shade():
     )
     assert len(ax.collections) >= 1
     assert len(ax.patches) >= 1
-    plt.close(fig)
+    assert len(ax.lines) == 2
+    plt.close(ax.figure)
 
 
 def test_trajectory_draws_path_and_markers():

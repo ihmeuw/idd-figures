@@ -1,4 +1,4 @@
-"""General scatter painter: size/colour encoding, reference lines, shaded region.
+"""General scatter painter: size and colour encodings of a dot per row.
 
 Absorbs the AROC scatter, the "left behind" quadrant scatter, and the background
 scatter of the AID figures — they differ only in encodings (all parameters).
@@ -9,7 +9,10 @@ a dot with an interval per row (:func:`annotations.interval_bars`, then the
 dots), a dumbbell (``interval_bars`` between the two ends, then a call per end)
 and a jittered strip (``jitter``; a second call with ``marker="_"`` and
 ``edgecolors=None`` marks each strip's centre). A text beside chosen points is
-:func:`annotations.point_labels`. On a categorical axis the positions are the
+:func:`annotations.point_labels`, a reference line :func:`annotations.reference_lines`
+and a shaded rectangle :func:`annotations.shaded_region`; ``plot_scatter``, the
+standalone figure function, makes those calls for its ``ref_lines`` and
+``shade`` arguments. On a categorical axis the positions are the
 categories' codes (:func:`idd_figures.lib.colors.category_codes`) and the tick
 names are the caller's ``ax.set_xticks``.
 """
@@ -18,21 +21,11 @@ from __future__ import annotations
 
 import matplotlib.pyplot as plt
 import numpy as np
-from matplotlib.patches import Rectangle
-from matplotlib.transforms import Bbox, blended_transform_factory
 
 from idd_figures.lib.frames import level_order
+from idd_figures.lib.painters.annotations import reference_lines, shaded_region
 
 __all__ = ["plot_scatter", "scatter_panel"]
-
-_SHADE_KEYS = {"x", "y", "color", "alpha", "text", "anchor", "text_style"}
-# anchor name -> (the rectangle's left side?, its lower side?)
-_ANCHORS = {
-    "lower left": (True, True),
-    "lower right": (False, True),
-    "upper left": (True, False),
-    "upper right": (False, False),
-}
 
 
 def _resolve_size(size, df):
@@ -54,101 +47,6 @@ def _resolve_size(size, df):
     raise TypeError(msg)
 
 
-class _OpenRectangle(Rectangle):
-    """A rectangle whose ``None`` sides sit on the axes' view limits when it is drawn.
-
-    The open sides are read at draw time, not when the painter runs, so the
-    rectangle stays right when a later painter call, a shared axis or the caller
-    moves the limits.
-    """
-
-    def __init__(self, x_sides, y_sides, **kwargs):
-        super().__init__((0.0, 0.0), 1.0, 1.0, **kwargs)
-        self._x_sides = tuple(x_sides)
-        self._y_sides = tuple(y_sides)
-
-    def get_bbox(self):
-        axes = self.axes
-        if axes is None:  # not on an Axes: there are no view limits to read
-            return super().get_bbox()
-        x_low, x_high = sorted(axes.get_xlim())
-        y_low, y_high = sorted(axes.get_ylim())
-        x0, x1 = self._x_sides
-        y0, y1 = self._y_sides
-        return Bbox.from_extents(
-            x_low if x0 is None else x0,
-            y_low if y0 is None else y0,
-            x_high if x1 is None else x1,
-            y_high if y1 is None else y1,
-        )
-
-
-def _draw_shade(ax, shade):
-    """The highlighted rectangle of ``scatter_panel`` and its text."""
-    unknown = set(shade) - _SHADE_KEYS
-    if unknown:
-        msg = f"shade: unknown keys {sorted(unknown)}; allowed: {sorted(_SHADE_KEYS)}"
-        raise ValueError(msg)
-    (x0, x1), (y0, y1) = shade["x"], shade["y"]
-    open_sided = None in (x0, x1, y0, y1)
-    style = {
-        "facecolor": shade.get("color", "grey"),
-        "alpha": shade.get("alpha", 0.15),
-        "edgecolor": "none",
-        "zorder": 0,
-    }
-    if open_sided:
-        # add_artist, not add_patch: the placeholder bounds must not enter the data limits
-        ax.add_artist(_OpenRectangle((x0, x1), (y0, y1), **style))
-    else:
-        ax.add_patch(Rectangle((x0, y0), x1 - x0, y1 - y0, **style))
-    if "text" not in shade:
-        return
-    text_style = {"fontsize": 11, "color": "0.25", "zorder": 1, **shade.get("text_style", {})}
-    anchor = shade.get("anchor")
-    if anchor is None:
-        if open_sided:
-            msg = "shade: a rectangle with a None side has no centre; give 'anchor' for its text"
-            raise ValueError(msg)
-        ax.text(
-            (x0 + x1) / 2,
-            (y0 + y1) / 2,
-            shade["text"],
-            **{"ha": "center", "va": "center", **text_style},
-        )
-        return
-    _shade_corner_text(ax, shade["text"], anchor, (x0, x1), (y0, y1), text_style)
-
-
-def _shade_corner_text(ax, text, anchor, x_sides, y_sides, text_style):
-    """The shade's text in the ``anchor`` corner of the rectangle, 4 points inside it.
-
-    A closed side is a data coordinate and an open one is the axes' edge, so the
-    text follows the rectangle wherever the limits end up.
-    """
-    if anchor not in _ANCHORS:
-        msg = f"shade: anchor must be one of {sorted(_ANCHORS)}, got {anchor!r}"
-        raise ValueError(msg)
-    left, lower = _ANCHORS[anchor]
-    x_side = x_sides[0] if left else x_sides[1]
-    y_side = y_sides[0] if lower else y_sides[1]
-    coords = blended_transform_factory(
-        ax.transAxes if x_side is None else ax.transData,
-        ax.transAxes if y_side is None else ax.transData,
-    )
-    position = (
-        (0.0 if left else 1.0) if x_side is None else x_side,
-        (0.0 if lower else 1.0) if y_side is None else y_side,
-    )
-    options = {
-        "xytext": (4 if left else -4, 4 if lower else -4),
-        "ha": "left" if left else "right",
-        "va": "bottom" if lower else "top",
-        **text_style,
-    }
-    ax.annotate(text, position, xycoords=coords, textcoords="offset points", **options)
-
-
 def _jittered(df, x, y, jitter, seed):
     """``df`` with uniform noise added to its positions.
 
@@ -163,23 +61,6 @@ def _jittered(df, x, y, jitter, seed):
     if jitter_y:
         moved[y] = df[y] + rng.uniform(-jitter_y, jitter_y, len(df))
     return df.assign(**moved)
-
-
-def _draw_ref_lines(ax, ref_lines):
-    """Dashed grey lines at the ``h`` (y) and ``v`` (x) values of ``ref_lines``."""
-    if not ref_lines:
-        return
-    unknown = set(ref_lines) - {"h", "v"}
-    if unknown:
-        msg = (
-            f"ref_lines takes 'h' and 'v'; got {sorted(unknown)}. Any other reference line "
-            "is a call of annotations.reference_lines on the same Axes"
-        )
-        raise ValueError(msg)
-    for yv in np.atleast_1d(ref_lines.get("h", [])):
-        ax.axhline(yv, color="grey", ls="--", lw=0.8, zorder=1)
-    for xv in np.atleast_1d(ref_lines.get("v", [])):
-        ax.axvline(xv, color="grey", ls="--", lw=0.8, alpha=0.5, zorder=1)
 
 
 def scatter_panel(
@@ -199,8 +80,6 @@ def scatter_panel(
     marker="o",
     label=None,
     zorder=2,
-    ref_lines=None,
-    shade=None,
     xlabel=None,
     ylabel=None,
     hue_order=None,
@@ -230,26 +109,15 @@ def scatter_panel(
     for x, or an ``(x, y)`` pair; ``seed`` fixes it. ``rasterized`` rasterizes
     the marks (tens of thousands of points in a vector file).
 
-    ``ref_lines`` is ``{"h": [...], "v": [...]}``: dashed grey lines at those y
-    and x values, as this painter has always drawn them. Any other reference
-    line, or another style, is a separate call on the same Axes
-    (:func:`annotations.reference_lines`), as are an interval per row
+    The painter draws the dots and nothing else. A reference line
+    (:func:`annotations.reference_lines`), a shaded rectangle
+    (:func:`annotations.shaded_region`), an interval per row
     (:func:`annotations.interval_bars`) and a text beside chosen points
-    (:func:`annotations.point_labels`).
-
-    ``shade`` is ``{"x": (x0, x1), "y": (y0, y1), "color": ..., "alpha": ...,
-    "text": ..., "anchor": ..., "text_style": {...}}`` for a highlighted
-    rectangle. A side may be ``None``: the rectangle then runs to the axes' edge
-    on that side, wherever the limits end up. The text is centred, or sits in the
-    ``anchor`` corner of the rectangle (``"lower left"``, ``"lower right"``,
-    ``"upper left"``, ``"upper right"``); a rectangle with a ``None`` side needs
-    an ``anchor``.
+    (:func:`annotations.point_labels`) are separate calls on the same Axes.
     """
     if color_col is not None and hue is not None:
         msg = "color_col (a value through cmap and norm) and hue (a colour per group): give one"
         raise ValueError(msg)
-    if shade is not None:
-        _draw_shade(ax, shade)
     if jitter is not None:
         df = _jittered(df, x, y, jitter, seed)
 
@@ -282,7 +150,6 @@ def scatter_panel(
         )
         ax.scatter(df[x], df[y], s=s_default if s is None else s, label=label, **encoding, **marks)
 
-    _draw_ref_lines(ax, ref_lines)
     if xlabel is not None:
         ax.set_xlabel(xlabel)
     if ylabel is not None:
@@ -290,11 +157,34 @@ def scatter_panel(
     return ax
 
 
-def plot_scatter(df, *, ax=None, figsize=(8, 6), title=None, **opts):
-    """Standalone one-painter layout for a scatter; returns the Axes."""
+def plot_scatter(df, *, ax=None, figsize=(8, 6), title=None, ref_lines=None, shade=None, **opts):
+    """A scatter figure of one panel; returns the Axes.
+
+    Makes the Axes (unless ``ax`` is given) and, as the figure function, puts up
+    to three painter calls on it: ``shaded_region(**shade)`` under the marks,
+    ``scatter_panel`` with ``opts``, and the lines of ``ref_lines``. ``shade``
+    is a dict of :func:`annotations.shaded_region` arguments (``x``, ``y``,
+    ``color``, ``alpha``, ``text``, ``anchor``, ``text_style``). ``ref_lines`` is
+    ``{"h": [...], "v": [...]}``: dashed grey lines at those y and x values, the
+    vertical ones at half opacity, as this function has always drawn them; any
+    other reference line or style is the caller's own ``reference_lines`` call.
+    ``title`` titles the Axes.
+    """
     if ax is None:
         _, ax = plt.subplots(figsize=figsize)
+    if shade is not None:
+        shaded_region(ax, **shade)
     scatter_panel(ax, df, **opts)
+    if ref_lines:
+        unknown = set(ref_lines) - {"h", "v"}
+        if unknown:
+            msg = (
+                f"ref_lines takes 'h' and 'v'; got {sorted(unknown)}. Any other reference line "
+                "is a call of annotations.reference_lines on the same Axes"
+            )
+            raise ValueError(msg)
+        reference_lines(ax, h=ref_lines.get("h", ()))
+        reference_lines(ax, v=ref_lines.get("v", ()), alpha=0.5)
     if title is not None:
         ax.set_title(title)
     return ax

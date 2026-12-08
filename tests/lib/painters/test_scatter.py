@@ -8,7 +8,7 @@ from matplotlib.colors import Normalize, to_rgba
 
 from idd_figures.lib.colors import category_codes
 from idd_figures.lib.painters.annotations import interval_bars, point_labels, reference_lines
-from idd_figures.lib.painters.scatter import _OpenRectangle, scatter_panel
+from idd_figures.lib.painters.scatter import plot_scatter, scatter_panel
 
 _DF = pd.DataFrame(
     {
@@ -28,9 +28,9 @@ def _segments(collection):
     return [np.asarray(s).tolist() for s in collection.get_segments()]
 
 
-def test_legacy_ref_lines_keep_their_look():
+def test_plot_scatter_ref_lines_keep_their_look():
     fig, ax = plt.subplots()
-    scatter_panel(ax, _DF, x="x", y="y", ref_lines={"h": 0, "v": 0})
+    plot_scatter(_DF, ax=ax, x="x", y="y", ref_lines={"h": 0, "v": 0})
     horizontal, vertical = ax.lines
     for line in (horizontal, vertical):
         assert line.get_color() == "grey"
@@ -52,7 +52,40 @@ def test_other_reference_lines_are_a_separate_call_and_other_keys_raise():
     assert vertical.get_linestyle() == ":"
     assert vertical.get_alpha() == 1.0
     with pytest.raises(ValueError, match="identity"):
-        scatter_panel(ax, _DF, x="x", y="y", ref_lines={"h": 0, "identity": True})
+        plot_scatter(_DF, ax=ax, x="x", y="y", ref_lines={"h": 0, "identity": True})
+    plt.close(fig)
+
+
+@pytest.mark.parametrize("gone", [{"ref_lines": {"h": 0}}, {"shade": {"x": (0, 2), "y": (0, 4)}}])
+def test_the_painter_draws_the_dots_only_lines_and_shade_are_not_its_options(gone):
+    fig, ax = plt.subplots()
+    scatter_panel(ax, _DF, x="x", y="y")
+    assert len(ax.collections) == 1
+    assert not ax.lines
+    assert not ax.patches
+    with pytest.raises(TypeError, match=next(iter(gone))):
+        scatter_panel(ax, _DF, x="x", y="y", **gone)
+    plt.close(fig)
+
+
+def test_plot_scatter_puts_the_shade_under_the_marks_and_the_lines_after_them():
+    fig, ax = plt.subplots()
+    out = plot_scatter(
+        _DF,
+        ax=ax,
+        x="x",
+        y="y",
+        title="t",
+        shade={"x": (0, 2), "y": (0, 4), "text": "low"},
+        ref_lines={"h": [0, 1], "v": 2},
+    )
+    assert out is ax
+    assert ax.get_title() == "t"
+    assert ax.patches[0].get_zorder() == 0  # the rectangle
+    assert ax.texts[0].get_text() == "low"
+    assert ax.collections[0].get_zorder() == 2  # the dots
+    assert [tuple(line.get_ydata()) for line in ax.lines[:2]] == [(0, 0), (1, 1)]
+    assert tuple(ax.lines[2].get_xdata()) == (2, 2)
     plt.close(fig)
 
 
@@ -166,86 +199,6 @@ def test_text_beside_chosen_points_is_a_separate_call():
     plt.close(fig)
 
 
-def test_closed_shade_keeps_its_centred_text():
-    fig, ax = plt.subplots()
-    scatter_panel(ax, _DF, x="x", y="y", shade={"x": (0, 2), "y": (0, 4), "text": "low"})
-    note = ax.texts[0]
-    assert note.get_position() == (1.0, 2.0)
-    assert (note.get_ha(), note.get_va()) == ("center", "center")
-    assert note.get_fontsize() == 11
-    plt.close(fig)
-
-
-def test_shade_text_in_an_anchor_corner_with_its_own_style():
-    fig, ax = plt.subplots()
-    scatter_panel(
-        ax,
-        _DF,
-        x="x",
-        y="y",
-        shade={
-            "x": (0, 2),
-            "y": (0, 4),
-            "text": "low",
-            "anchor": "upper right",
-            "text_style": {"fontsize": 8},
-        },
-    )
-    note = ax.texts[0]
-    assert note.xy == (2, 4)
-    assert (note.get_ha(), note.get_va()) == ("right", "top")
-    assert note.xyann == (-4, -4)
-    assert note.get_fontsize() == 8
-    plt.close(fig)
-
-
-def test_open_shade_follows_the_limits_and_stays_out_of_the_data_limits():
-    fig, ax = plt.subplots()
-    scatter_panel(
-        ax,
-        _DF,
-        x="x",
-        y="y",
-        shade={"x": (None, 2.5), "y": (None, 2.5), "text": "behind", "anchor": "lower left"},
-    )
-    assert ax.dataLim.x0 == 1.0  # the marks alone
-    rectangle = ax.patches[0]
-    for xlim, ylim in (((-5, 5), (-2, 6)), ((0, 10), (1, 8))):
-        ax.set_xlim(xlim)
-        ax.set_ylim(ylim)
-        fig.canvas.draw()
-        assert rectangle.get_bbox().extents.tolist() == [xlim[0], ylim[0], 2.5, 2.5]
-        drawn = rectangle.get_window_extent()
-        expected = ax.transData.transform([(xlim[0], ylim[0]), (2.5, 2.5)])
-        assert np.allclose(drawn.extents, expected.ravel())
-    # both lower-left sides are open: the text is anchored to the axes' corner
-    note = ax.texts[0]
-    assert note.xy == (0.0, 0.0)
-    assert (note.get_ha(), note.get_va()) == ("left", "bottom")
-    plt.close(fig)
-
-
-def test_open_shade_text_needs_an_anchor():
-    fig, ax = plt.subplots()
-    with pytest.raises(ValueError, match="anchor"):
-        scatter_panel(ax, _DF, x="x", y="y", shade={"x": (None, 2), "y": (0, 4), "text": "t"})
-    plt.close(fig)
-
-
-@pytest.mark.parametrize(
-    "shade",
-    [
-        {"x": (0, 2), "y": (0, 4), "colour": "red"},
-        {"x": (0, 2), "y": (0, 4), "text": "t", "anchor": "middle"},
-    ],
-)
-def test_shade_rejects_unknown_keys_and_anchors(shade):
-    fig, ax = plt.subplots()
-    with pytest.raises(ValueError, match="shade:"):
-        scatter_panel(ax, _DF, x="x", y="y", shade=shade)
-    plt.close(fig)
-
-
 # --- the charts that are compositions of scatter_panel, not painters of their own ---
 
 
@@ -291,11 +244,6 @@ def test_strip_chart_is_a_jittered_scatter_with_a_centre_mark():
     assert np.all(np.abs(np.asarray(dots.get_offsets())[:, 0] - df["slot"]) <= 0.15)
     assert len(marks.get_offsets()) == 2
     plt.close(fig)
-
-
-def test_an_open_rectangle_off_any_axes_keeps_its_own_box():
-    # no Axes, so no view limits to read the open sides from
-    assert _OpenRectangle((None, 1.0), (0.0, None)).get_bbox().extents.tolist() == [0, 0, 1, 1]
 
 
 def test_without_hue_order_the_groups_follow_the_first_appearance_in_the_rows():

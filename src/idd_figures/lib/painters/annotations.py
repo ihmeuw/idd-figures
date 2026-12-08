@@ -1,7 +1,7 @@
 """Annotation painters: marks drawn over a panel's data.
 
-Reference lines, interval segments, a text beside chosen points, a note in a
-corner of the axes and a legend inside the axes. Each takes the Axes and the
+Reference lines, a shaded rectangle, interval segments, a text beside chosen
+points, a note in a corner of the axes and a legend inside the axes. Each takes the Axes and the
 data argument a grid cell passes, draws, and returns the Axes: a second call on
 an Axes another painter drew on, or a layer of
 :func:`idd_figures.lib.painters.layers.layers_panel`.
@@ -14,11 +14,28 @@ rule excludes (DECISIONS 2026-08-02, "No automatic anything").
 from __future__ import annotations
 
 import numpy as np
+from matplotlib.patches import Rectangle
+from matplotlib.transforms import Bbox, blended_transform_factory
 
 from idd_figures.lib.frames import flagged
 from idd_figures.lib.style import ordered_legend, per_series
 
-__all__ = ["axes_legend", "corner_text", "interval_bars", "point_labels", "reference_lines"]
+__all__ = [
+    "axes_legend",
+    "corner_text",
+    "interval_bars",
+    "point_labels",
+    "reference_lines",
+    "shaded_region",
+]
+
+# anchor name -> (the rectangle's left side?, its lower side?)
+_ANCHORS = {
+    "lower left": (True, True),
+    "lower right": (False, True),
+    "upper left": (True, False),
+    "upper right": (False, False),
+}
 
 # corner name -> (x, y) of that corner in axes fractions
 _CORNERS = {
@@ -71,6 +88,116 @@ def reference_lines(
     for slope, intercept in slopes:
         ax.axline((0.0, intercept), slope=slope, transform=ax.transData, **style)
     return ax
+
+
+class _OpenRectangle(Rectangle):
+    """A rectangle whose ``None`` sides sit on the axes' view limits when it is drawn.
+
+    The open sides are read at draw time, not when the painter runs, so the
+    rectangle stays right when a later painter call, a shared axis or the caller
+    moves the limits.
+    """
+
+    def __init__(self, x_sides, y_sides, **kwargs):
+        super().__init__((0.0, 0.0), 1.0, 1.0, **kwargs)
+        self._x_sides = tuple(x_sides)
+        self._y_sides = tuple(y_sides)
+
+    def get_bbox(self):
+        axes = self.axes
+        if axes is None:  # not on an Axes: there are no view limits to read
+            return super().get_bbox()
+        x_low, x_high = sorted(axes.get_xlim())
+        y_low, y_high = sorted(axes.get_ylim())
+        x0, x1 = self._x_sides
+        y0, y1 = self._y_sides
+        return Bbox.from_extents(
+            x_low if x0 is None else x0,
+            y_low if y0 is None else y0,
+            x_high if x1 is None else x1,
+            y_high if y1 is None else y1,
+        )
+
+
+def shaded_region(
+    ax,
+    _data=None,
+    *,
+    x,
+    y,
+    color="grey",
+    alpha=0.15,
+    text=None,
+    anchor=None,
+    text_style=None,
+    zorder=0,
+):
+    """Shade a rectangle of the panel, with an optional text; return ``ax``.
+
+    ``x`` and ``y`` are the rectangle's ``(low, high)`` sides in data units. A
+    side may be ``None``: the rectangle then runs to the axes' edge on that side,
+    wherever the limits end up (the open sides are read when the figure is
+    drawn), and it stays out of the data limits. A closed rectangle enters them,
+    as any patch does. ``color`` and ``alpha`` fill it; it has no edge and sits
+    at ``zorder``, under the marks.
+
+    ``text`` is centred in the rectangle, or sits in its ``anchor`` corner
+    (``"lower left"``, ``"lower right"``, ``"upper left"``, ``"upper right"``), 4
+    points inside; a rectangle with a ``None`` side needs an ``anchor``.
+    ``text_style`` are ``Axes.text`` options over the default (11 points, dark
+    grey, one z-order level over the rectangle).
+    """
+    (x0, x1), (y0, y1) = x, y
+    open_sided = None in (x0, x1, y0, y1)
+    style = {"facecolor": color, "alpha": alpha, "edgecolor": "none", "zorder": zorder}
+    if open_sided:
+        # add_artist, not add_patch: the placeholder bounds must not enter the data limits
+        ax.add_artist(_OpenRectangle((x0, x1), (y0, y1), **style))
+    else:
+        ax.add_patch(Rectangle((x0, y0), x1 - x0, y1 - y0, **style))
+    if text is None:
+        return ax
+    look = {"fontsize": 11, "color": "0.25", "zorder": zorder + 1, **(text_style or {})}
+    if anchor is None:
+        if open_sided:
+            msg = (
+                "shaded_region: a rectangle with a None side has no centre; "
+                "give 'anchor' for its text"
+            )
+            raise ValueError(msg)
+        ax.text((x0 + x1) / 2, (y0 + y1) / 2, text, **{"ha": "center", "va": "center", **look})
+        return ax
+    _shade_corner_text(ax, text, anchor, (x0, x1), (y0, y1), look)
+    return ax
+
+
+def _shade_corner_text(ax, text, anchor, x_sides, y_sides, text_style):
+    """The shade's text in the ``anchor`` corner of the rectangle, 4 points inside it.
+
+    A closed side is a data coordinate and an open one is the axes' edge, so the
+    text follows the rectangle wherever the limits end up.
+    """
+    if anchor not in _ANCHORS:
+        msg = f"shaded_region: anchor must be one of {sorted(_ANCHORS)}, got {anchor!r}"
+        raise ValueError(msg)
+    left, lower = _ANCHORS[anchor]
+    x_side = x_sides[0] if left else x_sides[1]
+    y_side = y_sides[0] if lower else y_sides[1]
+    coords = blended_transform_factory(
+        ax.transAxes if x_side is None else ax.transData,
+        ax.transAxes if y_side is None else ax.transData,
+    )
+    position = (
+        (0.0 if left else 1.0) if x_side is None else x_side,
+        (0.0 if lower else 1.0) if y_side is None else y_side,
+    )
+    options = {
+        "xytext": (4 if left else -4, 4 if lower else -4),
+        "ha": "left" if left else "right",
+        "va": "bottom" if lower else "top",
+        **text_style,
+    }
+    ax.annotate(text, position, xycoords=coords, textcoords="offset points", **options)
 
 
 def interval_bars(

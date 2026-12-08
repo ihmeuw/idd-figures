@@ -8,11 +8,13 @@ from matplotlib.collections import PathCollection
 from matplotlib.colors import to_rgba
 
 from idd_figures.lib.painters.annotations import (
+    _OpenRectangle,
     axes_legend,
     corner_text,
     interval_bars,
     point_labels,
     reference_lines,
+    shaded_region,
 )
 from idd_figures.lib.style import legend_handles
 
@@ -252,3 +254,85 @@ def test_interval_bars_take_a_colour_per_hue_value_and_one_colour_for_all():
     interval_bars(ax, df, x="x", y="y", xerr=("lo", "hi"), hue="g", color="green")
     assert {tuple(c.get_color()[0]) for c in ax.collections} == {to_rgba("green")}
     plt.close(fig)
+
+
+# --- shaded_region ---
+
+
+def test_a_closed_shaded_region_keeps_its_centred_text_and_returns_the_axes():
+    fig, ax = plt.subplots()
+    out = shaded_region(ax, x=(0, 2), y=(0, 4), text="low")
+    assert out is ax
+    rectangle = ax.patches[0]
+    assert rectangle.get_bbox().extents.tolist() == [0, 0, 2, 4]
+    assert rectangle.get_zorder() == 0
+    assert rectangle.get_alpha() == 0.15
+    assert ax.dataLim.extents.tolist() == [0, 0, 2, 4]  # a closed rectangle is in the data limits
+    note = ax.texts[0]
+    assert note.get_position() == (1.0, 2.0)
+    assert (note.get_ha(), note.get_va()) == ("center", "center")
+    assert note.get_fontsize() == 11
+    assert note.get_zorder() == 1  # one level over the rectangle
+    plt.close(fig)
+
+
+def test_shaded_region_takes_the_cells_data_argument_and_draws_no_text_without_one():
+    fig, ax = plt.subplots()
+    shaded_region(ax, _DF, x=(0, 2), y=(0, 4), color="gold", alpha=0.3, zorder=5)
+    rectangle = ax.patches[0]
+    assert rectangle.get_facecolor() == to_rgba("gold", 0.3)
+    assert rectangle.get_zorder() == 5
+    assert not ax.texts
+    plt.close(fig)
+
+
+def test_shaded_region_text_in_an_anchor_corner_with_its_own_style():
+    fig, ax = plt.subplots()
+    shaded_region(
+        ax, x=(0, 2), y=(0, 4), text="low", anchor="upper right", text_style={"fontsize": 8}
+    )
+    note = ax.texts[0]
+    assert note.xy == (2, 4)
+    assert (note.get_ha(), note.get_va()) == ("right", "top")
+    assert note.xyann == (-4, -4)
+    assert note.get_fontsize() == 8
+    plt.close(fig)
+
+
+def test_an_open_shaded_region_follows_the_limits_and_stays_out_of_the_data_limits():
+    fig, ax = plt.subplots()
+    ax.scatter([1.0, 4.0], [1.0, 4.0])
+    shaded_region(ax, x=(None, 2.5), y=(None, 2.5), text="behind", anchor="lower left")
+    assert ax.dataLim.x0 == 1.0  # the marks alone
+    rectangle = ax.patches[0]
+    assert isinstance(rectangle, _OpenRectangle)
+    for xlim, ylim in (((-5, 5), (-2, 6)), ((0, 10), (1, 8))):
+        ax.set_xlim(xlim)
+        ax.set_ylim(ylim)
+        fig.canvas.draw()
+        assert rectangle.get_bbox().extents.tolist() == [xlim[0], ylim[0], 2.5, 2.5]
+        drawn = rectangle.get_window_extent()
+        expected = ax.transData.transform([(xlim[0], ylim[0]), (2.5, 2.5)])
+        assert np.allclose(drawn.extents, expected.ravel())
+    # both lower-left sides are open: the text is anchored to the axes' corner
+    note = ax.texts[0]
+    assert note.xy == (0.0, 0.0)
+    assert (note.get_ha(), note.get_va()) == ("left", "bottom")
+    plt.close(fig)
+
+
+def test_an_open_shaded_region_needs_an_anchor_for_its_text_and_a_known_one():
+    fig, ax = plt.subplots()
+    with pytest.raises(ValueError, match="shaded_region: a rectangle with a None side"):
+        shaded_region(ax, x=(None, 2), y=(0, 4), text="t")
+    with pytest.raises(ValueError, match="shaded_region: anchor must be one of"):
+        shaded_region(ax, x=(0, 2), y=(0, 4), text="t", anchor="middle")
+    misspelt = {"colour": "red"}
+    with pytest.raises(TypeError, match="colour"):
+        shaded_region(ax, x=(0, 2), y=(0, 4), **misspelt)
+    plt.close(fig)
+
+
+def test_an_open_rectangle_off_any_axes_keeps_its_own_box():
+    # no Axes, so no view limits to read the open sides from
+    assert _OpenRectangle((None, 1.0), (0.0, None)).get_bbox().extents.tolist() == [0, 0, 1, 1]
