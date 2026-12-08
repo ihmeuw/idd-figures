@@ -36,24 +36,44 @@ def test_draws_one_point_per_row_and_returns_the_axes():
     plt.close(fig)
 
 
-def test_gridlines_false_draws_no_grid():
-    # visible=False with a line width used to switch the grid on
-    def grid_lines_shown(tax):
-        tax.figure.canvas.draw()
-        return any(
-            line.get_visible()
-            for axis in (tax.taxis, tax.laxis, tax.raxis)
-            for line in axis.get_gridlines()
-        )
+def _grid_lines_shown(tax):
+    tax.figure.canvas.draw()
+    return any(
+        line.get_visible()
+        for axis in (tax.taxis, tax.laxis, tax.raxis)
+        for line in axis.get_gridlines()
+    )
 
+
+def test_the_painter_sets_no_grid_and_leaves_the_callers_grid_alone():
     fig, tax = _ternary()
-    composition_panel(tax, _DF, gridlines=False, **_KW)
-    assert not grid_lines_shown(tax)
+    composition_panel(tax, _DF, **_KW)
+    assert not _grid_lines_shown(tax)
     plt.close(fig)
 
     fig, tax = _ternary()
+    tax.grid(visible=True, linewidth=0.4)
     composition_panel(tax, _DF, **_KW)
-    assert grid_lines_shown(tax)
+    assert _grid_lines_shown(tax)
+    with pytest.raises(TypeError, match="gridlines"):
+        composition_panel(tax, _DF, **{**_KW, "gridlines": False})
+    plt.close(fig)
+
+
+def test_the_shares_are_drawn_as_given_and_need_not_sum_to_one():
+    # the ternary Axes places a row by its shares of the row's sum: no division here
+    fig, tax = _ternary()
+    composition_panel(tax, _DF, **_KW)
+    as_shares = np.asarray(tax.collections[0].get_offsets()).copy()
+    plt.close(fig)
+
+    tenfold = _DF.assign(top=_DF["top"] * 10, left=_DF["left"] * 10, right=_DF["right"] * 10)
+    fig, tax = _ternary()
+    composition_panel(tax, tenfold, text="name", **_KW)
+    assert np.asarray(tax.collections[0].get_offsets()) == pytest.approx(as_shares)
+    assert np.asarray([text.xy for text in tax.texts]) == pytest.approx(as_shares)
+    with pytest.raises(TypeError, match="normalize"):
+        composition_panel(tax, _DF, **{**_KW, "normalize": True})
     plt.close(fig)
 
 
@@ -100,7 +120,7 @@ def _pixel_at_point(fig, tax, index):
 def test_a_negative_share_row_is_drawn_once_the_limits_reach_it():
     # shares that sum to 1 with one negative entry: the point lies outside the triangle
     df = pd.DataFrame({"top": [0.6], "left": [-0.2], "right": [0.6], "v": [1.0]})
-    options = {"s": 400, "alpha": 1.0, "cmap": "gray", "norm": Normalize(1, 2), "gridlines": False}
+    options = {"s": 400, "alpha": 1.0, "cmap": "gray", "norm": Normalize(1, 2)}
 
     fig, tax = _ternary()
     tax.set_ternary_lim(-0.4, 1.4, -0.4, 1.4, -0.4, 1.4)

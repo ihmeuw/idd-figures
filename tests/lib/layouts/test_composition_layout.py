@@ -27,3 +27,22 @@ def test_ternary_lim_widens_the_view():
     assert tax.get_llim() == pytest.approx((-0.4, 1.4))
     assert tax.get_rlim() == pytest.approx((-0.4, 1.4))
     plt.close(fig)
+
+
+def _grid_lines_shown(tax):
+    tax.figure.canvas.draw()
+    return any(
+        line.get_visible()
+        for axis in (tax.taxis, tax.laxis, tax.raxis)
+        for line in axis.get_gridlines()
+    )
+
+
+def test_gridlines_is_the_layouts_and_false_draws_no_grid():
+    # the painter sets no grid; visible=False with a line width used to switch it on
+    fig = plot_composition(_DF, **_KW)
+    assert _grid_lines_shown(fig.axes[0])
+    plt.close(fig)
+    fig = plot_composition(_DF, gridlines=False, **_KW)
+    assert not _grid_lines_shown(fig.axes[0])
+    plt.close(fig)

@@ -5,8 +5,8 @@ by a fourth column; ``composition_arrows_panel`` draws an arrow per row between
 two such points (a unit's shares at two times).
 mpltern is an OPTIONAL dependency, imported lazily; the painter draws on a
 ternary Axes the layout creates (``projection="ternary"``), like a map's
-GeoAxes. ``gridlines`` is exposed so callers can turn mpltern's grid off and
-hand-draw their own later. The standalone figure-owning layout lives in
+GeoAxes. The grid is the caller's (``tax.grid``; ``plot_composition`` takes
+``gridlines``). The standalone figure-owning layout lives in
 :mod:`idd_figures.lib.layouts.composition` (painters never own a Figure).
 
 A row with a negative share lies outside the triangle. The ternary Axes draws
@@ -35,8 +35,6 @@ def composition_panel(
     s=6,
     alpha=0.4,
     labels=None,
-    gridlines=True,
-    normalize=True,
     norm=None,
     edgecolors=None,
     linewidths=None,
@@ -48,9 +46,11 @@ def composition_panel(
 ):
     """Scatter three shares on a ternary Axes ``tax``; return ``tax``.
 
-    ``components`` is the (top, left, right) triple of column names. With
-    ``normalize`` the three are rescaled to sum to 1 per row. ``tax`` must be a
-    ``projection="ternary"`` Axes (the layout creates it).
+    ``components`` is the (top, left, right) triple of column names. The three
+    are drawn as given: the ternary Axes places a row by its shares of the
+    row's sum, so they need not sum to 1. ``tax`` must be a
+    ``projection="ternary"`` Axes (the layout creates it). The painter sets no
+    grid and no limits.
 
     ``norm`` fixes the colour scale: pass the same one to every call that shares
     a colour bar (a second call that draws some rows with another ``marker`` or
@@ -69,8 +69,6 @@ def composition_panel(
     """
     a, b, c = components
     data = df[[a, b, c]].to_numpy(dtype="float64")
-    if normalize:
-        data = data / data.sum(axis=1, keepdims=True)
     tax.scatter(
         data[:, 0],
         data[:, 1],
@@ -108,12 +106,6 @@ def composition_panel(
     tax.set_tlabel(labels[0])
     tax.set_llabel(labels[1])
     tax.set_rlabel(labels[2])
-    # grid(visible=False, linewidth=...) turns the grid ON (matplotlib enables it whenever
-    # line properties are passed), so the style goes only with visible=True.
-    if gridlines:
-        tax.grid(visible=True, linewidth=0.4)
-    else:
-        tax.grid(visible=False)
     return tax
 
 
