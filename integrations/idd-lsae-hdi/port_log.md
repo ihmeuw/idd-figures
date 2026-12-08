@@ -358,7 +358,7 @@ names (type 10 bins, 26 horizontal, 32 default), for a y label beside wide tick 
 - `helpers.legend_options`: `legend=True` / `False` raise a TypeError that names the three
   values (None, a place, `axes_legend` arguments); they used to fail on a dict update.
 
-### After the module phase (2026-12-08): the order rule and the map cell
+### After the module phase (2026-12-08): the order rule, the map cell and the range bars
 
 Two rulings of Bobby's on what the port found (DECISIONS 2026-12-08), built in idd-figures
 (aec5a1a, d4cf5b0) and taken up in their tree on a lock at d4cf5b0.
@@ -388,6 +388,23 @@ Two rulings of Bobby's on what the port found (DECISIONS 2026-12-08), built in i
 - Checks at eaccc16: their suite 1597 passed, 7 skipped; mypy clean; all 140 driver cases
   drawn (`map_cell/` in the scratch label), nothing past a figure's edge.
 
+A third ruling the same day (DECISIONS 2026-12-08): `range_bars_panel` ranks nothing.
+
+- idd-figures 2161147: the painter draws its groups where they first appear in the rows, or
+  in `group_order` (a listed group with no rows is an error). It used to sort them by the
+  second year's median, which is a statistic computed in a painter. A frame sorted by
+  super-region and then by size within one, with `color_by` the super-region, is drawn in
+  that order.
+- Their c19874a (lock at 2161147): `plot_inequality` does the ranking it shows. `order=` is
+  `"median"` (the default: the groups by the second year's median, the picture as before),
+  `"frame"` (as the rows list them) or the group ids in order; `inequality_order` returns
+  the list and the function passes it as `group_order`.
+- Check: type 22's three driver cases are pixel-identical to 2026-12-07 (`range_order/` in
+  the scratch label). Their suite at c19874a: 1599 passed, 7 skipped; mypy clean.
+- Not changed: with `relative=True` the painter still divides a group's values in a year by
+  the group's mean in that year (the rows' `mean` column) and sets a log2 scale, the limits
+  0.25 to 4 and a reference line at 1.
+
 ## State at the end of the module phase
 
 - No figure function imports their local painters or layouts except `schematic.py`, which
@@ -409,7 +426,8 @@ Two rulings of Bobby's on what the port found (DECISIONS 2026-12-08), built in i
 or with a changed default, per function (from `inspect.signature` before and after). In
 short: `title=` gone from 20 one-axes types; `logx=` / `logy=` / `log=` gone from 6;
 `colorbar=` gone from 6 (5 gained `norm=`); the default `legend=True` is `None` in 8 types
-and a named place in 4; `ref_lines` keys are `linestyle` / `linewidth`.
+and a named place in 4; `ref_lines` keys are `linestyle` / `linewidth`. Added after that
+list was written: `plot_inequality(order=)`, default `"median"`; no call needs to change.
 
 `callers/scan_callers.py` reads their notebooks (on disk, untracked), the Quarto documents
 and `src/` outside `lib/figures`, and checks each call of a figure function against the
@@ -439,12 +457,14 @@ For idd-figures:
 
 - Closed 2026-12-08: a map cell in a grid of one's own (`map_cell`), and the order of the
   paths (`group_order`, and the rows' order as the one default).
-- `range_bars_panel` still ranks its groups by the end-year median: a default order that
-  is neither given nor the rows'. Left as it was; raised with Bobby.
+- Closed 2026-12-08: `range_bars_panel` no longer ranks its groups (2161147).
+- `range_bars_panel(relative=True)` computes in the painter: a group's values in a year are
+  divided by the group's mean in that year, and the painter sets a log2 scale, the limits
+  and a reference line. Not ruled on.
 - `bars_panel` with `lo` / `hi` calls `interval_bars` for every hue level, also for a level
   whose ends are all missing: an empty layer, nothing drawn. It could skip the call.
 - There is no changelog: a consumer that bumps its lock learns of the new default order
-  from the commit message of aec5a1a only.
+  (aec5a1a) and of range bars no longer ranking (2161147) from the commit messages only.
 
 For Bobby, in their repo:
 
