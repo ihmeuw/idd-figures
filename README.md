@@ -48,6 +48,9 @@ from idd_figures.lib.painters.maps import basemap_painter, choropleth_painter
 Painters draw on an existing `Axes` and return it; layouts own the `Figure`/`GridSpec`.
 See `notebooks/vignettes/` for worked examples (painters, layouts, maps).
 
+Before moving a consumer repo to a newer commit, read `CHANGES.md`: it lists each change
+that makes an existing call fail or draw something else, with what the caller writes instead.
+
 ## Tests
 
 ```bash

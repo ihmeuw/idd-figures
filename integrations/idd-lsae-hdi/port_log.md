@@ -424,6 +424,36 @@ This was Claude's application of those rulings, not a new ruling of Bobby's.
   drawn undivided by the old painter (`if transform:`); the division now gives no finite
   value and nothing is drawn for it.
 
+The four other painters on the ledger's list of old exceptions went the same day, on
+Bobby's go for the plan that named them, under the same rulings of 2026-12-07. Each was
+changed in idd-figures (its twelve exemplar pictures pixel-identical before and after), then
+taken up in their tree on a new lock, and the driver cases that use it were compared with
+2026-12-07 before the next painter was touched.
+
+| Painter | idd-figures | What the painter stopped doing | Theirs | In their tree | Compared |
+|---|---|---|---|---|---|
+| `lines_panel` | 456d804 | multiplying the values by a unit (`value_scale=`), drawing a vertical line (`anchor=`), setting a 1% x margin (`x_margin=`) | fb84927 | the eight calls that passed `x_margin=None` to switch the margin off pass nothing; none used the other two | types 6 to 35: 112 of 113 identical (the one is type 15's label layering, above) |
+| `composition_panel` | 6ae2da3 | dividing each row by its sum (`normalize=`), setting the grid (`gridlines=`) | c9de814 | `plot_composition_triangle` sets the grid after the painter calls (`GRID_WIDTH`) and passes neither | types 18, 19: 9 of 9 |
+| `scatter_panel` | d104bd8 | drawing a shaded rectangle (`shade=`) and reference lines (`ref_lines=`) | 6ee21c6 | `plot_left_behind`'s panel calls `annotations.shaded_region` (new in d104bd8) just before its last layer of dots, where the painter drew the rectangle | types 5, 13, 14, 30: 19 of 19 |
+| `beeswarm_panel` | f50d1de | setting both axes' limits (`value_lim=`, `value_stretch=`, `edge_pad=`); it raises when the limits are still automatic | c036f90 | `levels.beeswarm_panel` sets them first with `beeswarm_limits` (new in f50d1de) and takes `margin` as an argument, so the limits and the placing use the same one | type 26: 3 of 3 |
+
+- Nothing replaces `normalize`: the ternary Axes places a row by its shares of the row's
+  sum, so the dots and texts were pixel-identical with and without the division.
+- The standalone figure functions of idd-figures (`plot_lines`, `plot_scatter`,
+  `plot_composition`, `idd_beeswarm`) make the removed calls themselves, as callers, and
+  draw what they drew (four `idd_beeswarm` pictures compared as well).
+- Two of their local painter modules wrap a changed painter (`painters/composition.py`,
+  `painters/scatter.py`; both wait for the removal gate). They were changed to behave as
+  before: the first divides and sets the grid itself, the second calls `shaded_region`.
+- A beeswarm as a cell of a grid: the cell's content is a function that sets the limits and
+  then calls the painter, as their `levels.beeswarm_panel` does.
+- Check after all four, their tree at c036f90 on a lock at f50d1de: all 140 driver cases
+  drawn in one pass (`roles_all/` in the scratch label), 137 of 138 pictures pixel-identical
+  to 2026-12-07; the one that differs is `t15__background_lines_marks`. Their suite: 1604
+  passed, 7 skipped; mypy clean on 168 files. idd-figures at f50d1de: 717 passed.
+- `CHANGES.md` at the root of idd-figures (new) lists each commit since 50470f9 that makes
+  an existing call fail or draw something else, with what the caller writes instead.
+
 ## State at the end of the module phase
 
 - No figure function imports their local painters or layouts except `schematic.py`, which
@@ -446,8 +476,9 @@ or with a changed default, per function (from `inspect.signature` before and aft
 short: `title=` gone from 20 one-axes types; `logx=` / `logy=` / `log=` gone from 6;
 `colorbar=` gone from 6 (5 gained `norm=`); the default `legend=True` is `None` in 8 types
 and a named place in 4; `ref_lines` keys are `linestyle` / `linewidth`. Added after that
-list was written: `plot_inequality(order=)`, default `"median"`, and the public
-`relative_to_group_mean`; no call needs to change.
+list was written: `plot_inequality(order=)`, default `"median"`, the public
+`relative_to_group_mean`, and `levels.beeswarm_panel(margin=)`, default 0.5; no call needs
+to change.
 
 `callers/scan_callers.py` reads their notebooks (on disk, untracked), the Quarto documents
 and `src/` outside `lib/figures`, and checks each call of a figure function against the
@@ -480,17 +511,14 @@ For idd-figures:
 - Closed 2026-12-08: `range_bars_panel` no longer ranks its groups (2161147).
 - Closed 2026-12-08: `range_bars_panel` has no relative form and sets no limit, scale or
   tick style (650e667).
-- Old exceptions of the same kind remain in four other painters (ledger, end of section 7):
-  `lines_panel` sets the x margin unless `x_margin=None`; `scatter_panel` takes `ref_lines=`
-  and `shade=`; `composition_panel(normalize=)` divides by the row sum; `beeswarm_panel` sets
-  its limits and category ticks (its placement needs them fixed first). Not changed and not
-  ruled on. Their figure functions draw with `lines_panel`'s margin (one call turns it off
-  with `x_margin=None`), so removing it means setting it in each.
+- Closed 2026-12-08: the four other old exceptions (`lines_panel` 456d804,
+  `composition_panel` 6ae2da3, `scatter_panel` d104bd8, `beeswarm_panel` f50d1de).
+- `histogram_panel` and `hexbin_panel` count rows into bins. Claude's reading is that this
+  is how those marks are made; Bobby has not ruled on it.
 - `bars_panel` with `lo` / `hi` calls `interval_bars` for every hue level, also for a level
   whose ends are all missing: an empty layer, nothing drawn. It could skip the call.
-- There is no changelog: a consumer that bumps its lock learns of the new default order
-  (aec5a1a) and of what `range_bars_panel` stopped doing (2161147, 650e667) from the
-  commit messages only.
+- Closed 2026-12-08: `CHANGES.md` lists what a consumer has to act on when it moves its
+  lock. The other consumer repos have not been told of it.
 
 For Bobby, in their repo:
 

@@ -34,8 +34,8 @@ painters; no new painter); **helper** (a function that is not a painter); **they
 
 | Painter | Added | Replaces in their tree |
 |---|---|---|
-| `lines_panel` | `sort` (False keeps the rows' order), `drawstyle` (per series; the band steps with it), `zorder` (per series), `x_margin` (None leaves the margin alone); `color_col` + `cmap` + `norm` + `color_by` ("series" or "segment") | their rewrite of `lines_panel`; `value_lines_panel` |
-| `scatter_panel` | `color_col` + `cmap` + `norm`; `hue_order`; `missing_color`; `rasterized`; `jitter` + `seed`; `shade` with a `None` side, an `anchor` corner and a `text_style`. Not options: an interval per row, a text beside points, and any reference line other than the `h` / `v` it drew at 50470f9 (another key now raises) are separate calls (section 4) | their wrapper; `dot_interval_panel`, `dumbbell_panel`, `strip_panel` (see section 3) |
+| `lines_panel` | `sort` (False keeps the rows' order), `drawstyle` (per series; the band steps with it), `zorder` (per series); `color_col` + `cmap` + `norm` + `color_by` ("series" or "segment"). Removed 2026-12-08 (456d804): `value_scale`, `anchor` and the x margin with its `x_margin` option, which are the caller's | their rewrite of `lines_panel`; `value_lines_panel` |
+| `scatter_panel` | `color_col` + `cmap` + `norm`; `hue_order`; `missing_color`; `rasterized`; `jitter` + `seed`. Not options: an interval per row, a text beside points, a shaded rectangle and reference lines are separate calls (section 4). The painter's own `shade` and `ref_lines` went on 2026-12-08 (d104bd8): the shade is `shaded_region`, which has the `None` side, the `anchor` corner and the `text_style` added here | their wrapper; `dot_interval_panel`, `dumbbell_panel`, `strip_panel` (see section 3) |
 | `trajectory_panel` | `alpha`; `marker_s=None`; `marker_where`; `end_values`; `end_hollow`; `labels`. Intervals and text are separate calls (section 4); both take `hue` and a color per group, so they follow the paths' colors | their rewrite |
 | `range_bars_panel` | `pair_col` (the two-level column; was fixed to `year_id`), `bar_lw`, `mean_lw`, `med_s`, `dot_s`, `dot_alpha`, `pair_offset`, `name_col`, `ylabel` | their rewrite |
 | `composition_panel` | `norm`; `edgecolors`, `linewidths`, `marker`; `text` / `text_where` / `text_style` (an argument here because the label's place is the painter's projection of the shares); `unit_triangle` (outline of the shares between 0 and 1, for widened limits) | their wrapper's edge, cross and text branches; `triangle_frame` |
@@ -44,13 +44,15 @@ painters; no new painter); **helper** (a function that is not a painter); **they
 | `bin_legend_panel` | accepts the data argument a grid cell passes | their wrapper |
 | `map_facet`, `map_panel` | `preview=True` keeps `ocean="fill"` (offline-safe); only the Natural Earth layers are skipped | `ocean_fill` |
 
-`pair_col` also answers gap 1 of idd-forecast-mbp's note (2026-08-24); `zorder` and
-`x_margin` answer items 9b and 9c of idd-forecast-malaria's note (2026-09-04).
+`pair_col` also answers gap 1 of idd-forecast-mbp's note (2026-08-24); `zorder` answers
+item 9b of idd-forecast-malaria's note (2026-09-04), and its item 9c (a way to suppress the
+painter's x margin) is answered by the painter setting none since 456d804.
 
 Every default call draws what it drew at 50470f9 (rendered and compared pixel for pixel:
 `scatter_panel`, `lines_panel`, `trajectory_panel`, `range_bars_panel`,
 `composition_panel`), with three exceptions that were defects here:
-`composition_panel(gridlines=False)` now turns the grid off (it never did);
+`composition_panel(gridlines=False)` turned the grid off (it never did; since 6ae2da3 the
+painter sets no grid and the option is `plot_composition`'s);
 `range_bars_panel` no longer raises for a frame without a `group_name` column; and the
 beeswarm aligns placed points by position, so a frame whose index is not 0..n-1 is drawn
 (it used to lose its dots in an index join).
@@ -111,6 +113,7 @@ such a function has no drawing code of its own. A categorical axis is
 | `reference_lines` | `lib/painters/annotations.py` | horizontal, vertical, identity and sloped lines in one style per call |
 | `point_labels` | same | a text beside each chosen row's point, fixed offset in points; with `hue`, a color per group |
 | `corner_text` | same | a note in a named corner of the axes |
+| `shaded_region` | same | a shaded rectangle under the marks, a side of which may run to the axes' edge, with an optional text in the middle or in a named corner (d104bd8; it was `scatter_panel(shade=)`) |
 | `axes_legend` | same | a legend inside the axes; `loc` is required and `"best"` is refused |
 | `interval_bars` | same | a segment per row between two interval-end columns, horizontal or vertical, with optional caps (`capsize`); with `hue`, a color per group; what `bars_panel` calls for its intervals |
 | `layers_panel` | `lib/painters/layers.py` | several painter calls on one Axes as one grid cell (section 3) |
@@ -118,10 +121,11 @@ such a function has no drawing code of its own. A categorical axis is
 | `categorical_scale` | `lib/colors.py` | `(cmap, norm, colors)` for an ordered list of categories, the same triple `binned_colormap` returns, for `choropleth_painter` and the bin legend |
 | `category_codes` | same | each value's position in the ordered list (NaN for missing, an error for a value not listed); the code column `categorical_scale` colors, and the positions of a categorical axis |
 | `flagged` | `lib/frames.py` | the rows where a boolean column is true (missing counts as false) |
+| `beeswarm_limits` | `lib/painters/beeswarm.py` | the x and y limits a beeswarm of a frame is usually placed in, as a dict for `ax.set`; the caller applies them before `beeswarm_panel`, which sets none (f50d1de) |
 | `per_series` | `lib/style.py` | one style value, or a dict of them keyed by hue value (what `lines_panel` did privately; now shared with `bars_panel` and `areas_panel`) |
 
-The three annotation painters that need no frame (`reference_lines`, `corner_text`,
-`axes_legend`) take `(ax, _data=None, ...)`, so each is also a grid cell's painter or a
+The four annotation painters that need no frame (`reference_lines`, `corner_text`,
+`shaded_region`, `axes_legend`) take `(ax, _data=None, ...)`, so each is also a grid cell's painter or a
 layer.
 
 `point_labels` uses a fixed offset. The association-aware placement idd-tc-mortality asked
@@ -191,7 +195,7 @@ because they are what their working page does; rounding is `decimals`, off by de
 | Color bars drawn with `fig.colorbar(..., ax=ax)` (with or without `shrink=`, `pad=`) | `lib/figures/composition.py`, `levels.py` (two), `scatter.py`, `loss.py` | DECISIONS 2026-08-02: no space-stealing color bars; a bar is a grid cell (`colorbar(mappable)` or `bin_legend_panel`) |
 | A legend drawn with no `loc` (matplotlib's `"best"`) | their `axes_legend` with `legend=True`; `lib/figures/scatter.py` | DECISIONS 2026-08-02 names `loc="best"`; pass an explicit `loc` (`axes_legend` here requires one). Confirmed by Bobby, 2026-12-07 |
 | Mappable read from `ax.collections[-1]` / `ax.images[-1]` | figure functions listed above | not a written rule; the index depends on draw order. Pass `norm` and build `ScalarMappable(norm, cmap)` from the same two objects |
-| `legend=` and `ref_lines=` passed into painters | most of their local painters | a legend and reference lines are separate calls on the same Axes (`axes_legend` with a named `loc`, `reference_lines`); in a grid, layers of a `layers_panel` cell. `scatter_panel` keeps the `ref_lines` it had at 50470f9 (`h` and `v` only). Bobby's ruling, 2026-12-07; the rewriting this asks of them is not a consideration |
+| `legend=` and `ref_lines=` passed into painters | most of their local painters | a legend and reference lines are separate calls on the same Axes (`axes_legend` with a named `loc`, `reference_lines`); in a grid, layers of a `layers_panel` cell. `scatter_panel` kept the `ref_lines` it had at 50470f9 (`h` and `v` only) until d104bd8 removed it; `plot_scatter` takes it. Bobby's ruling, 2026-12-07; the rewriting this asks of them is not a consideration |
 | A text beside points and interval segments passed into painters | their `scatter_panel` and `trajectory_panel` (`text`, `text_where`, `xerr`, `yerr`) | separate calls on the same Axes: `point_labels`, `interval_bars` (layers of a `layers_panel` cell in a grid). Two painters keep theirs, each for a stated reason: `bars_panel` (`lo` / `hi`, `value_fmt`: only the painter knows where a stacked bar ends) and `composition_panel` (`text`: the label's place is the painter's projection of the shares). Bobby, 2026-12-07 |
 | Tick-label rotation and font size as painter options | their bars and dots painters (`tick_rotation`, `tick_fontsize`) | a painter that assigns the category slots names them and nothing more; the figure function styles the ticks on the Axes (`plt.setp(ax.get_xticklabels(), rotation=45, ha="right")`). Bobby's ruling, 2026-12-07 |
 | Axis limits and margins set by painters | `stacked_area_panel` (`ax.margins(x=0)`, `set_ylim(0, 1)`), `value_areas_panel` and `histogram_panel` (`set_xlim`), the heatmap | the figure function sets them on the Axes. `heatmap_panel` here draws the first row at the highest y instead of turning the axis over, and leaves the limits to the mesh |
@@ -208,13 +212,18 @@ because they are what their working page does; rounding is `decimals`, off by de
 | The triangle with negative shares on a plain Axes with a hand-drawn frame | `composition_panel(negatives="keep")`, `triangle_frame`, `project_shares` | the ternary Axes draws those rows once the limits are widened (`plot_composition(ternary_lim=...)` or `tax.set_ternary_lim`), and `unit_triangle=True` outlines the shares between 0 and 1; dropping or clamping negative shares is data preparation in the figure function. Verified here with a rendered test: such a row is clipped at the unit limits and drawn at widened ones |
 | A figure whose size is found by measuring what was drawn | `layouts/grids.py`: `_fit_to_content`, `_legend_rows`, `_clear_title` | DECISIONS 2026-08-02 ("No automatic anything") and 2026-07-01 (explicit GridSpec; no `tight_layout`, `constrained_layout` or `bbox_inches="tight"`): growing the figure from measured tight bounding boxes is the same mechanism under another name. Sizes and bands are declared. (Claude's reading of the two entries; Bobby's to overrule.) |
 
-Exceptions left in place here, all of them behavior that existed at 50470f9:
-`beeswarm_panel` (sets the limits and the category ticks: the placement needs the limits
-fixed before it runs); `scatter_panel(ref_lines=, shade=)`; `lines_panel` (sets the x margin
-unless `x_margin=None`); `composition_panel(normalize=)`. `range_bars_panel` was on this
-list until 2026-12-08: it ranked its groups, named its ticks upright at 8 points, set its
-limits and, with `relative=True`, divided by the group's mean on a log2 y axis. It does
-none of that now (2161147, 650e667); its caller does.
+No exception is left in place. Five painters did more than draw (behavior that existed at
+50470f9; the beeswarm's in `idd_beeswarm`) and were on this list until 2026-12-08. What
+each did is now its caller's, and `CHANGES.md` at the root shows what the caller writes:
+`range_bars_panel` ranked its groups, named its ticks upright at 8 points, set its limits
+and, with `relative=True`, divided by the group's mean on a log2 y axis (2161147, 650e667);
+`lines_panel` multiplied the values by a unit, drew an anchor line and set the x margin
+(456d804); `composition_panel` divided each row by its sum and set the grid (6ae2da3);
+`scatter_panel` drew a shaded rectangle and reference lines (d104bd8); `beeswarm_panel` set
+both axes' limits (f50d1de: it reads the limits its caller set and raises when they are
+still automatic, because the dots are sized against them). The standalone figure functions
+(`plot_lines`, `plot_scatter`, `plot_composition`, `idd_beeswarm`) make those calls
+themselves and draw what they drew.
 `histogram_panel` and `hexbin_panel` count rows into bins, which is how those marks are built
 (Claude's reading; Bobby has not ruled on it). `composition_arrows_panel` scales each triple
 to the Axes' `ternary_sum` because the ternary Axes does that to every point it is given: an
@@ -237,4 +246,5 @@ arrow only ends at its head when both ends are on that scale.
 | C | section 5 | built and tested: db85151. The 19 layout figures of `lib/examples.py` and `lib/guides.py` render pixel for pixel as before |
 | D | section 6 | built and tested: f520361 (`trajectory_explorer`, `HOVER_SCRIPT`, the `interactive` extra). The page writer is not built: its interface is Bobby's to settle |
 | Rulings | Bobby's rulings on the items marked "Claude's call", from 2026-12-07 | legends, reference lines and scales: e2803e5 (`xscale` / `yscale` on the cell and on `facet_grid`; `histogram_panel` and `hexbin_panel` bin on the scale of the Axes they are given). Three roles (painter, layout, caller), same day: tick style, limits and margins out of the painters; `hexbin_panel` counts only; text and intervals as separate calls; `ref_lines` back to `h` / `v` (7b44299). Not ruled on, and not blocking: measured figure growth, `facet_grid` defaults |
+| Old exceptions | the five painters that did more than draw (end of section 7) | done 2026-12-08: 2161147 and 650e667 (`range_bars_panel`), 456d804 (`lines_panel`), 6ae2da3 (`composition_panel`), d104bd8 (`scatter_panel`, `shaded_region`), f50d1de (`beeswarm_panel`, `beeswarm_limits`). The twelve exemplar pictures are pixel-identical before and after each; `CHANGES.md` lists what a caller writes instead |
 | Port | idd-lsae-hdi's figure functions onto these painters and layouts | done by the idd-figures session in their repo, on Bobby's blanket of 2026-12-07; progress in `port_log.md` |
