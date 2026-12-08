@@ -13,6 +13,7 @@ from __future__ import annotations
 import numpy as np
 from matplotlib.collections import PolyCollection
 
+from idd_figures.lib.frames import level_order
 from idd_figures.lib.style import per_series
 
 __all__ = ["areas_panel"]
@@ -33,7 +34,7 @@ def _stack(df, *, x, value, hue, hue_order, color_col):
     Every series needs exactly one row at every x: a stack with a hole has no
     defined shape, so a missing or repeated row raises.
     """
-    order = list(hue_order) if hue_order is not None else sorted(df[hue].dropna().unique())
+    order = level_order(df[hue], hue_order)
     rows = df[df[hue].isin(order)]
     xs, row_at = np.unique(rows[x].to_numpy(), return_inverse=True)
     column_at = rows[hue].map({key: k for k, key in enumerate(order)}).to_numpy(dtype=int)
@@ -120,7 +121,8 @@ def areas_panel(
 
     ``df`` is tidy: one row per ``hue`` value and ``x`` value with the band's
     height in ``value`` (zero or more). The bands stack from zero in
-    ``hue_order`` (sorted when None; a value not listed is not drawn), as in
+    ``hue_order`` (their first appearance in the rows when None; a value not listed is
+    not drawn), as in
     :func:`lines.lines_panel`. ``colors``, ``labels`` and ``alpha`` are one value
     or a dict keyed by hue value. Every series needs one row at every x.
 

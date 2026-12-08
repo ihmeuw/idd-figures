@@ -21,6 +21,8 @@ import numpy as np
 from matplotlib.patches import Rectangle
 from matplotlib.transforms import Bbox, blended_transform_factory
 
+from idd_figures.lib.frames import level_order
+
 __all__ = ["plot_scatter", "scatter_panel"]
 
 _SHADE_KEYS = {"x", "y", "color", "alpha", "text", "anchor", "text_style"}
@@ -216,7 +218,8 @@ def scatter_panel(
 
     Colour is one of three encodings. ``color`` is one colour for every point.
     ``hue`` + ``colors`` (a dict) colours by group, one legend entry per group:
-    the groups are drawn sorted, or in ``hue_order`` (then every listed value
+    the groups are drawn in the order they first appear in the rows, or in
+    ``hue_order`` (then every listed value
     gets its entry, also when it has no rows here, and unlisted values are not
     drawn); a group that ``colors`` lacks takes ``missing_color``. ``color_col``
     colours each point by a value through ``cmap`` and ``norm``; pass the same
@@ -259,10 +262,7 @@ def scatter_panel(
         "rasterized": rasterized,
     }
     if hue is not None and colors:
-        if hue_order is None:
-            groups = list(df.groupby(hue))
-        else:
-            groups = [(key, df[df[hue] == key]) for key in hue_order]
+        groups = [(key, df[df[hue] == key]) for key in level_order(df[hue], hue_order)]
         for key, g in groups:
             sg = _resolve_size(size, g)
             ax.scatter(

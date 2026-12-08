@@ -78,12 +78,14 @@ def test_horizontal_one_sided_puts_the_categories_on_y():
     plt.close(fig)
 
 
-def test_order_sets_the_category_axis_and_rejects_unlisted_categories():
+def test_category_order_sets_the_category_axis_and_rejects_unlisted_categories():
     fig, ax = plt.subplots(figsize=(6, 4))
-    beeswarm_panel(ax, _DF, order=["c", "a", "b"], **_KW)
+    beeswarm_panel(ax, _DF, category_order=["c", "a", "b"], **_KW)
     assert [t.get_text() for t in ax.get_xticklabels()] == ["c", "a", "b"]
-    with pytest.raises(ValueError, match="not in order"):
-        beeswarm_panel(ax, _DF, order=["a", "b"], **_KW)
+    with pytest.raises(ValueError, match="not in category_order"):
+        beeswarm_panel(ax, _DF, category_order=["a", "b"], **_KW)
+    with pytest.raises(TypeError):  # the old name is gone; it does not reach the engine
+        beeswarm_panel(ax, _DF, order=["c", "a", "b"], **_KW)
     plt.close(fig)
 
 

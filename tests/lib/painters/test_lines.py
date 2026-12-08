@@ -140,3 +140,14 @@ def test_color_col_refuses_per_series_alpha_and_an_unknown_color_by():
     with pytest.raises(ValueError, match="color_by must be"):
         lines_panel(ax, _DF, hue="series", color_col="level", color_by="point")
     plt.close(fig)
+
+
+def test_without_hue_order_the_lines_follow_the_first_appearance_in_the_rows():
+    fig, ax = plt.subplots()
+    lines_panel(ax, _DF.iloc[::-1], x="x", value="value", hue="series")  # b first
+    assert [line.get_label() for line in ax.lines] == ["b", "a"]
+    plt.close(fig)
+    fig, ax = plt.subplots()
+    lines_panel(ax, _DF.iloc[::-1], x="x", value="value", hue="series", hue_order=["a", "b"])
+    assert [line.get_label() for line in ax.lines] == ["a", "b"]
+    plt.close(fig)

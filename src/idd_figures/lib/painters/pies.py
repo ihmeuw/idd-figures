@@ -22,6 +22,8 @@ from matplotlib.collections import PathCollection
 from matplotlib.path import Path
 from matplotlib.transforms import IdentityTransform
 
+from idd_figures.lib.frames import level_order
+
 __all__ = ["pies_panel"]
 
 _SCALES = ("radius", "area")
@@ -81,7 +83,8 @@ def pies_panel(
     ``df`` is tidy: one row per wedge. The rows that share an ``x`` (and ``y``;
     0 when None) are one pie, centred there in data coordinates. The wedges run
     clockwise from ``start_angle`` (degrees; 90 is the top) in ``hue_order``
-    (sorted when None; a value not listed is not drawn), coloured by
+    (their first appearance in the rows when None; a value not listed is not drawn),
+    coloured by
     ``colors[hue value]`` (the colour cycle in that order when None).
 
     Angles: a wedge sweeps its ``angle`` value's share of the pie's sum; with
@@ -103,7 +106,7 @@ def pies_panel(
     if scale not in _SCALES:
         msg = f"scale must be one of {_SCALES}, got {scale!r}"
         raise ValueError(msg)
-    order = list(hue_order) if hue_order is not None else sorted(df[hue].dropna().unique())
+    order = level_order(df[hue], hue_order)
     palette = colors if colors is not None else {key: f"C{k}" for k, key in enumerate(order)}
     rank = {key: k for k, key in enumerate(order)}
     rows = df[df[hue].isin(order)]

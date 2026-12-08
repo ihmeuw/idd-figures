@@ -17,6 +17,7 @@ and their tooltips, and nothing is highlighted.
 
 from __future__ import annotations
 
+from idd_figures.lib.frames import level_order
 from idd_figures.lib.style import per_series
 
 __all__ = ["HOVER_SCRIPT", "trajectory_explorer"]
@@ -82,6 +83,7 @@ def trajectory_explorer(
     y,
     order,
     group,
+    group_order=None,
     labels=None,
     hover=None,
     x_name=None,
@@ -104,7 +106,9 @@ def trajectory_explorer(
 ):
     """One path per ``group`` through the plane of ``x`` and ``y``; return the plotly Figure.
 
-    ``df`` is tidy: one row per group and ``order`` value. A path runs through its group's
+    ``df`` is tidy: one row per group and ``order`` value. The paths are added in
+    ``group_order`` (the groups' first appearance in the rows when None; a group not listed
+    gets no path), a later one over an earlier one. A path runs through its group's
     rows in the order of ``order``, as a line with a marker at each row
     (``marker_size=None``: the line only), in ``color`` at opacity ``alpha``. The Figure's
     last trace is the highlight: empty here, and filled in a page exported with
@@ -145,6 +149,7 @@ def trajectory_explorer(
 
     used = list(dict.fromkeys([group, order, x, y, *hover_names]))
     data = _rounded(df[used].sort_values(order, kind="stable"), [x, y, *hover_names], decimals)
+    keys = level_order(df[group], group_order)  # the caller's rows, before the sort by order
     traces = [
         go.Scatter(
             x=rows[x].to_numpy(),
@@ -158,7 +163,7 @@ def trajectory_explorer(
             hovertemplate=hover_template,
             showlegend=False,
         )
-        for key, rows in data.groupby(group)
+        for key, rows in ((key, data[data[group] == key]) for key in keys)
     ]
     traces.append(
         go.Scatter(

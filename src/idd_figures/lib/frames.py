@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-__all__ = ["flagged", "panel_slice"]
+__all__ = ["flagged", "level_order", "panel_slice"]
 
 
 def flagged(df, column):
@@ -12,6 +12,20 @@ def flagged(df, column):
     """
     flags = df[column].astype("boolean").fillna(False).to_numpy(dtype=bool)  # noqa: FBT003
     return df[flags]
+
+
+def level_order(values, order=None):
+    """The levels of a column in the order they are drawn, laid out and listed.
+
+    ``order`` as given; when None, each level where it first appears in the rows
+    (a missing value is not a level). This is the one rule for every painter and
+    layout that has to put series, groups, categories or facets in an order:
+    nothing is sorted, and a categorical column's declared levels are not
+    consulted. A caller who wants another order sorts the frame or passes it.
+    """
+    if order is not None:
+        return list(order)
+    return list(dict.fromkeys(values.dropna()))
 
 
 def panel_slice(df, selection):

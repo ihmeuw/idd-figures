@@ -26,7 +26,7 @@ def _category_slots(df, category, order):
     slot_of = {name: k for k, name in enumerate(names)}
     unknown = sorted({str(name) for name in df[category].unique() if name not in slot_of})
     if unknown:
-        msg = f"categories that are not in order: {unknown}"
+        msg = f"categories that are not in category_order: {unknown}"
         raise ValueError(msg)
     return names, df[category].map(slot_of).to_numpy()
 
@@ -81,7 +81,7 @@ def beeswarm_panel(
     hue=None,
     colors=None,
     color="C0",
-    order=None,
+    category_order=None,
     orient="v",
     one_sided=False,
     value_lim=None,
@@ -102,8 +102,8 @@ def beeswarm_panel(
     dot stays within ``margin`` of its category's line (``gap_fraction`` is the
     gap between dots as a share of a dot). ``orient`` is ``"v"`` (categories
     along x) or ``"h"``; ``one_sided`` keeps the dots on one side of the line.
-    The categories follow ``order`` (their first appearance when None); a row
-    whose category is not in ``order`` raises.
+    The categories follow ``category_order`` (their first appearance in the rows
+    when None); a row whose category is not in ``category_order`` raises.
 
     ``hue`` colours the dots by ``colors[hue value]`` (one legend entry per
     value, in order of first appearance; rows with a missing hue are not drawn);
@@ -123,7 +123,7 @@ def beeswarm_panel(
     from idd_figures.idd_beeswarm import SCATTER_LW, find_optimal_s
 
     values = df[value].to_numpy()
-    names, slots = _category_slots(df, category, order)
+    names, slots = _category_slots(df, category, category_order)
     _set_limits(
         ax,
         values,

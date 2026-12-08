@@ -33,6 +33,8 @@ from typing import Any
 import matplotlib.pyplot as plt
 from matplotlib.gridspec import GridSpec, GridSpecFromSubplotSpec
 
+from idd_figures.lib.frames import level_order
+
 __all__ = [
     "banded_grid",
     "blank",
@@ -460,7 +462,7 @@ def _facet_places(data, *, row, col, row_order, col_order, ncol):
     """The facet grid's shape and each panel's ``(i, j, info)``."""
 
     def keys(column, order):
-        return list(order) if order is not None else sorted(data[column].dropna().unique())
+        return level_order(data[column], order)
 
     if row and col:
         rvals, cvals = keys(row, row_order), keys(col, col_order)
@@ -549,8 +551,8 @@ def facet_grid(
 
     With both ``row`` and ``col`` set, builds a ``len(row) x len(col)`` grid; with
     one set, wraps small-multiples into ``ncol`` columns. The facets are the
-    column's values sorted, or ``row_order`` / ``col_order`` as listed (a listed
-    value gets its panel, an unlisted one none). ``panel_kwargs`` is a dict or a
+    column's values where they first appear in the rows, or ``row_order`` /
+    ``col_order`` as listed (a listed value gets its panel, an unlisted one none). ``panel_kwargs`` is a dict or a
     callable ``info -> dict`` (where ``info`` is the ``{dim: value}`` for that
     cell). ``titles`` is None (no panel titles), ``True`` (the panel's values
     joined by `` | ``), a callable ``info -> str``, or a mapping from the value

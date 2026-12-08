@@ -16,6 +16,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 from matplotlib.collections import LineCollection
 
+from idd_figures.lib.frames import level_order
 from idd_figures.lib.numbers import resolve_scale
 from idd_figures.lib.style import per_series
 
@@ -126,7 +127,8 @@ def lines_panel(
     """Draw line(s) onto ``ax`` and return ``ax``.
 
     ``df`` is tidy rows for one panel. With ``hue`` set, one line is drawn per
-    value of that column (order via ``hue_order``); ``colors`` / ``labels`` are
+    value of that column, in ``hue_order`` (their first appearance in the rows when
+    None); ``colors`` / ``labels`` are
     dicts keyed by hue value. ``value_scale`` (see :func:`numbers.resolve_scale`)
     multiplies plotted values and appends a unit suffix to ``ylabel``.
 
@@ -167,8 +169,7 @@ def lines_panel(
     if hue is None:
         series = [(None, df)]
     else:
-        order = hue_order if hue_order is not None else sorted(df[hue].dropna().unique())
-        series = [(s, df[df[hue] == s]) for s in order]
+        series = [(s, df[df[hue] == s]) for s in level_order(df[hue], hue_order)]
     series = [(s, g.sort_values(x) if sort else g) for s, g in series if len(g)]
 
     if color_col is not None:

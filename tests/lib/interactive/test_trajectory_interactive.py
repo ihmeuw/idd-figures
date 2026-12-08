@@ -78,9 +78,9 @@ def test_rounded_takes_one_number_or_a_number_by_column():
 def test_one_trace_per_group_and_an_empty_highlight_last():
     fig = _explorer()
     assert len(fig.data) == 3  # two units and the highlight
-    assert [trace.name for trace in fig.data[:2]] == ["1", "2"]  # groups in sorted order
-    assert list(fig.data[0].x) == pytest.approx([0.6, 0.61])  # years in order
-    assert list(fig.data[0].customdata[:, 0]) == [2000, 2001]
+    assert [trace.name for trace in fig.data[:2]] == ["2", "1"]  # as the rows list them
+    assert list(fig.data[1].x) == pytest.approx([0.6, 0.61])  # unit 1, its years in order
+    assert list(fig.data[1].customdata[:, 0]) == [2000, 2001]
     assert fig.data[0].customdata.shape == (2, 1)  # the order value only
     assert fig.data[0].mode == "lines+markers"
     assert fig.data[0].line.color == "#bbbbbb"
@@ -101,8 +101,14 @@ def test_nothing_is_labelled_unless_asked():
     assert fig.layout.hovermode == "closest"
 
 
+def test_group_order_orders_the_traces_and_leaves_out_an_unlisted_group():
+    assert [trace.name for trace in _explorer(group_order=[1, 2]).data[:2]] == ["1", "2"]
+    only = _explorer(group_order=[1])
+    assert [trace.name for trace in only.data[:-1]] == ["1"]
+
+
 def test_labels_name_the_paths_and_a_group_without_one_prints_its_value():
-    fig = _explorer(labels={1: "Aland"})
+    fig = _explorer(labels={1: "Aland"}, group_order=[1, 2])
     assert [trace.name for trace in fig.data[:2]] == ["Aland", "2"]
 
 
@@ -118,18 +124,18 @@ def test_hover_columns_come_as_a_list_or_with_printed_names():
 
 def test_a_text_column_is_carried_beside_numbers():
     fig = _explorer(hover=["health", "region"], fmt={"level": ".3f", "health": ".2f"})
-    assert fig.data[0].customdata[0].tolist() == [2000, 0.71234, "region 1"]
+    assert fig.data[0].customdata[0].tolist() == [2000, 0.71234, "region 2"]
     assert "region %{customdata[2]}" in fig.data[0].hovertemplate
 
 
 def test_decimals_round_what_is_written():
-    assert list(_explorer().data[0].y) == pytest.approx([0.050004, 0.050004], abs=1e-12)
+    assert list(_explorer().data[1].y) == pytest.approx([0.050004, 0.050004], abs=1e-12)
     rounded = _explorer(hover=["health"], decimals=3)
-    assert list(rounded.data[0].y) == [0.05, 0.05]
-    assert rounded.data[0].customdata[0].tolist() == [2000, 0.712]
+    assert list(rounded.data[1].y) == [0.05, 0.05]
+    assert rounded.data[1].customdata[0].tolist() == [2000, 0.712]
     by_column = _explorer(hover=["health"], decimals={"health": 1})
-    assert list(by_column.data[0].y) == pytest.approx([0.050004, 0.050004], abs=1e-12)
-    assert by_column.data[0].customdata[0].tolist() == [2000, 0.7]
+    assert list(by_column.data[1].y) == pytest.approx([0.050004, 0.050004], abs=1e-12)
+    assert by_column.data[1].customdata[0].tolist() == [2000, 0.7]
 
 
 def test_the_frame_passed_in_is_left_as_it_was():

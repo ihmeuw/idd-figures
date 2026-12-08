@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import matplotlib.pyplot as plt
 
-from idd_figures.lib.frames import flagged
+from idd_figures.lib.frames import flagged, level_order
 
 __all__ = ["plot_trajectory", "trajectory_panel"]
 
@@ -21,6 +21,7 @@ def trajectory_panel(
     y,
     order,
     group=None,
+    group_order=None,
     colors=None,
     color="C0",
     lw=1.5,
@@ -40,7 +41,9 @@ def trajectory_panel(
     """Draw connected trajectory(ies) onto ``ax`` and return ``ax``.
 
     Points within a path are ordered by ``order``. With ``group`` set, one path
-    is drawn per group (colour from ``colors[group]`` else ``color``).
+    is drawn per group (colour from ``colors[group]`` else ``color``), the groups
+    in ``group_order`` (their first appearance in the rows when None; a group not
+    listed is not drawn). That is also the order of the legend entries.
     ``end_markers`` are the (first, last) markers placed at the path ends;
     ``None`` draws none.
 
@@ -90,8 +93,8 @@ def trajectory_panel(
     if group is None:
         _draw(df, color, None)
     else:
-        for key, g in df.groupby(group):
-            _draw(g, colors.get(key, color), labels.get(key))
+        for key in level_order(df[group], group_order):
+            _draw(df[df[group] == key], colors.get(key, color), labels.get(key))
 
     if xlabel is not None:
         ax.set_xlabel(xlabel)

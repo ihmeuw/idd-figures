@@ -28,9 +28,9 @@ def _band(collection):
     return [(x, points[points[:, 0] == x, 1].min(), points[points[:, 0] == x, 1].max()) for x in xs]
 
 
-def test_bands_stack_from_zero_in_sorted_hue_order_and_return_the_axes():
+def test_bands_stack_from_zero_in_the_rows_order_and_return_the_axes():
     fig, ax = plt.subplots()
-    assert areas_panel(ax, _DF.sample(frac=1.0, random_state=0), **_KW) is ax
+    assert areas_panel(ax, _DF, **_KW) is ax
     a, b, c = ax.collections
     assert _band(a) == [(2000.0, 0.0, 1.0), (2001.0, 0.0, 2.0), (2002.0, 0.0, 3.0)]
     assert _band(b) == [(2000.0, 1.0, 3.0), (2001.0, 2.0, 4.0), (2002.0, 3.0, 5.0)]
@@ -152,4 +152,14 @@ def test_a_negative_or_missing_height_raises():
     with pytest.raises(ValueError, match="missing or negative"):
         areas_panel(ax, _DF.assign(share=_DF["share"].where(_DF.index != 3)), **_KW)
     assert not np.isnan(_DF["share"]).any()
+    plt.close(fig)
+
+
+def test_without_hue_order_the_stack_follows_the_first_appearance_in_the_rows():
+    fig, ax = plt.subplots()
+    areas_panel(ax, _DF.iloc[::-1], **_KW)  # c first, then b, then a
+    bottom, _, top = ax.collections
+    assert ax.get_legend_handles_labels()[1] == ["c", "b", "a"]
+    assert _band(bottom)[0] == (2000.0, 0.0, 0.5)  # c stands on zero
+    assert _band(top)[0] == (2000.0, 2.5, 3.5)  # a is on top
     plt.close(fig)

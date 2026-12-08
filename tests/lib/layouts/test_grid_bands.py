@@ -246,15 +246,20 @@ def test_facet_orders_choose_and_arrange_the_panels():
     assert axes["1_1"].lines[0].get_ydata().tolist() == [0.0, 20.0]
     plt.close(fig)
 
-    fig = facet_grid(_DF, lines_panel, col="country", panel_kwargs={**_LINES, "hue": "kind"})
-    assert fig.axes_by_name["0_0"].lines[0].get_ydata().tolist() == [0.0, 20.0]  # "a": sorted
+    fig = facet_grid(
+        _DF, lines_panel, col="country", panel_kwargs={**_LINES, "hue": "kind"}, titles=True
+    )
+    axes = fig.axes_by_name  # no order given: the facets and the lines as the rows list them
+    assert [axes[f"0_{j}"].get_title() for j in range(3)] == ["b", "a", "c"]
+    assert axes["0_0"].lines[0].get_ydata().tolist() == [0.0, 1.0]  # "b", its "low" line first
+    assert axes["0_0"].lines[1].get_ydata().tolist() == [0.0, 10.0]
     plt.close(fig)
 
 
 def test_titles_from_a_mapping_by_value_or_by_tuple():
     by_value = {"a": "Alpha", "b": "Beta"}
     fig = facet_grid(_DF, lines_panel, col="country", panel_kwargs=_LINES, titles=by_value)
-    assert [fig.axes_by_name[f"0_{j}"].get_title() for j in range(3)] == ["Alpha", "Beta", ""]
+    assert [fig.axes_by_name[f"0_{j}"].get_title() for j in range(3)] == ["Beta", "Alpha", ""]
     plt.close(fig)
     fig = facet_grid(_DF, lines_panel, col="country", panel_kwargs=_LINES, titles={("c",): "Gamma"})
     assert fig.axes_by_name["0_2"].get_title() == "Gamma"

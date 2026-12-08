@@ -296,3 +296,11 @@ def test_strip_chart_is_a_jittered_scatter_with_a_centre_mark():
 def test_an_open_rectangle_off_any_axes_keeps_its_own_box():
     # no Axes, so no view limits to read the open sides from
     assert _OpenRectangle((None, 1.0), (0.0, None)).get_bbox().extents.tolist() == [0, 0, 1, 1]
+
+
+def test_without_hue_order_the_groups_follow_the_first_appearance_in_the_rows():
+    fig, ax = plt.subplots()
+    scatter_panel(ax, _DF, x="x", y="y", hue="g", colors={"a": "red", "b": "blue", "c": "green"})
+    assert [c.get_label() for c in ax.collections] == ["b", "a", "c"]
+    assert [len(c.get_offsets()) for c in ax.collections] == [2, 1, 1]
+    plt.close(fig)

@@ -116,3 +116,21 @@ def test_labels_give_the_lines_their_legend_entries():
     _, names = ax.get_legend_handles_labels()
     assert names == ["Unit A"]  # "b" has no label, so no entry
     plt.close(fig)
+
+
+def test_paths_follow_the_first_appearance_in_the_rows_or_group_order():
+    labels = {"a": "A", "b": "B"}
+    fig, ax = plt.subplots()
+    trajectory_panel(ax, _DF.iloc[::-1], group="unit", labels=labels, **_KW)  # b first
+    assert [line.get_label() for line in ax.lines] == ["B", "A"]
+    assert ax.get_legend_handles_labels()[1] == ["B", "A"]
+    assert ax.lines[0].get_xdata().tolist() == [1.5, 2.5, 3.5]  # still ordered by t
+    plt.close(fig)
+    fig, ax = plt.subplots()
+    trajectory_panel(ax, _DF.iloc[::-1], group="unit", group_order=["a", "b"], labels=labels, **_KW)
+    assert [line.get_label() for line in ax.lines] == ["A", "B"]
+    plt.close(fig)
+    fig, ax = plt.subplots()
+    trajectory_panel(ax, _DF, group="unit", group_order=["b"], labels=labels, **_KW)
+    assert [line.get_label() for line in ax.lines] == ["B"]  # a group not listed is not drawn
+    plt.close(fig)

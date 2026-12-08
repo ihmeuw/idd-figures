@@ -337,7 +337,7 @@ def idd_beeswarm(
         value=y_var,
         hue=color_var,
         colors=color_dict,
-        order=x_var_order,
+        category_order=x_var_order,
         orient=orient,
         one_sided=one_sided,
         value_lim=ylim,

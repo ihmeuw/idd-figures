@@ -22,6 +22,7 @@ from __future__ import annotations
 import matplotlib.pyplot as plt
 import numpy as np
 
+from idd_figures.lib.frames import level_order
 from idd_figures.lib.painters.annotations import interval_bars
 from idd_figures.lib.style import per_series
 
@@ -47,8 +48,7 @@ def _hue_series(df, hue, hue_order):
     """``[(key, rows)]`` of the series in drawing order (one keyless series without ``hue``)."""
     if hue is None:
         return [(None, df)]
-    order = hue_order if hue_order is not None else sorted(df[hue].dropna().unique())
-    return [(key, df[df[hue] == key]) for key in order]
+    return [(key, df[df[hue] == key]) for key in level_order(df[hue], hue_order)]
 
 
 def _interval_ends(rows, *, x, slots, lo, hi, start, positions):
@@ -115,7 +115,7 @@ def bars_panel(
     ``x_order`` (the order of first appearance when None; a category not listed
     is not drawn), named on the category axis (the tick labels' rotation and
     font are the caller's, set on the Axes). The series are drawn in
-    ``hue_order`` (sorted when None;
+    ``hue_order`` (their first appearance in the rows when None;
     a value not listed is not drawn), as in :func:`lines.lines_panel`;
     ``colors`` and ``labels`` are one value or a dict keyed by hue value. A
     category and hue pair has at most one row.

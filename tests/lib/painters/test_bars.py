@@ -178,12 +178,12 @@ def test_orders_choose_and_arrange_what_is_drawn():
     plt.close(fig)
 
 
-def test_default_orders_are_first_appearance_for_x_and_sorted_for_hue():
+def test_default_orders_are_first_appearance_for_x_and_for_hue():
     df = _PARTS.iloc[::-1]  # B before A, z before x
     fig, ax = plt.subplots()
     bars_panel(ax, df, **_BARS)
     assert [t.get_text() for t in ax.get_xticklabels()] == ["B", "A"]
-    assert [c.get_label() for c in ax.containers] == ["x", "y", "z"]
+    assert [c.get_label() for c in ax.containers] == ["z", "y", "x"]
     plt.close(fig)
 
 

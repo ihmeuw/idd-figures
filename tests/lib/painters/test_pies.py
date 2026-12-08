@@ -161,3 +161,17 @@ def test_an_unknown_scale_raises():
     with pytest.raises(ValueError, match="scale must be one of"):
         pies_panel(ax, _DF, scale="diameter", **_KW)
     plt.close(fig)
+
+
+def test_without_hue_order_the_wedges_follow_the_first_appearance_in_the_rows():
+    fig, ax = plt.subplots()
+    one = _DF[_DF["slot"] == 0.0].iloc[::-1]  # c (half), then b and a (a quarter each)
+    pies_panel(ax, one, angle="share", colors=_COLORS, **_KW)
+    (wedges,) = ax.collections
+    assert [tuple(c) for c in wedges.get_facecolor()] == [
+        to_rgba("green"),
+        to_rgba("blue"),
+        to_rgba("red"),
+    ]
+    assert _extents(wedges)[0] == (0.0, -1.0, 1.0, 1.0)  # c is the first wedge: the right half
+    plt.close(fig)
