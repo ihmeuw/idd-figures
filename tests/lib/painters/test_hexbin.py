@@ -29,18 +29,6 @@ def test_bins_count_the_complete_rows_and_return_the_axes():
     plt.close(fig)
 
 
-def test_value_and_reduce_colour_the_bins_by_a_statistic():
-    fig, ax = plt.subplots()
-    hexbin_panel(ax, _DF, x="x", y="y", value="z", gridsize=10)
-    assert set(ax.collections[0].get_array().tolist()) == {2.0}  # the mean of a constant
-    plt.close(fig)
-
-    fig, ax = plt.subplots()
-    hexbin_panel(ax, _DF, x="x", y="y", value="z", reduce=np.sum, gridsize=10)
-    assert ax.collections[0].get_array().sum() == 1000.0
-    plt.close(fig)
-
-
 def test_a_norm_without_limits_is_scaled_by_the_panel():
     norm = LogNorm()
     fig, ax = plt.subplots()

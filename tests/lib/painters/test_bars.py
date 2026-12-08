@@ -47,13 +47,13 @@ def test_a_frame_without_the_name_column_is_labelled_by_group_id():
     plt.close(fig)
 
 
-def test_name_col_and_tick_options_set_the_tick_labels():
+def test_name_col_names_the_ticks_as_the_painter_always_drew_them():
     fig, ax = plt.subplots()
-    range_bars_panel(ax, _STATS, name_col="label", tick_rotation=45, tick_fontsize=11, **_KW)
+    range_bars_panel(ax, _STATS, name_col="label", **_KW)
     ticks = ax.get_xticklabels()
     assert [t.get_text() for t in ticks] == ["one", "two"]
-    assert ticks[0].get_rotation() == 45
-    assert ticks[0].get_fontsize() == 11
+    assert ticks[0].get_rotation() == 90
+    assert ticks[0].get_fontsize() == 8
     plt.close(fig)
 
 
@@ -335,19 +335,17 @@ def test_two_calls_with_offsets_put_two_stacks_in_each_slot():
     plt.close(fig)
 
 
-def test_tick_options_and_axis_labels():
-    fig, ax = plt.subplots()
-    bars_panel(ax, _PARTS, tick_rotation=45, tick_fontsize=6, xlabel="country", ylabel="v", **_BARS)
-    tick = ax.get_xticklabels()[0]
-    assert (tick.get_rotation(), tick.get_fontsize(), tick.get_ha()) == (45.0, 6.0, "right")
-    assert (ax.get_xlabel(), ax.get_ylabel()) == ("country", "v")
-    plt.close(fig)
-
+def test_slots_are_named_and_the_tick_style_is_left_to_the_caller():
     fig, ax = plt.subplots()
     untouched = ax.get_xticklabels()[0].get_fontsize()
-    bars_panel(ax, _PARTS, **_BARS)
+    bars_panel(ax, _PARTS, xlabel="country", ylabel="v", **_BARS)
     tick = ax.get_xticklabels()[0]
     assert (tick.get_rotation(), tick.get_fontsize(), tick.get_ha()) == (0.0, untouched, "center")
+    assert all(t.get_text() for t in ax.get_xticklabels())  # the painter names its slots
+    assert (ax.get_xlabel(), ax.get_ylabel()) == ("country", "v")
+    plt.setp(ax.get_xticklabels(), rotation=45, ha="right", fontsize=6)  # the caller's
+    tick = ax.get_xticklabels()[0]
+    assert (tick.get_rotation(), tick.get_fontsize(), tick.get_ha()) == (45.0, 6.0, "right")
     plt.close(fig)
 
 

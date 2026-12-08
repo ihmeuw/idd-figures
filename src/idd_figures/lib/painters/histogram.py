@@ -55,7 +55,6 @@ def histogram_panel(
     outline_lw=1.2,
     label=None,
     zorder=1,
-    x_margin=None,
     xlabel=None,
     ylabel=None,
 ):
@@ -77,9 +76,9 @@ def histogram_panel(
     colour) adds the step outline of the same counts one z-order level above,
     ``outline_lw`` points wide. With ``fill=False`` only the outline is drawn,
     in ``outline`` or else ``color``. The shape stands on zero, which the axis
-    keeps as its limit. ``x_margin`` sets the x margin (0 puts the outer bin
-    edges on the sides of the axes); None leaves it alone. ``label`` is the
-    sample's legend entry. An empty sample draws nothing.
+    keeps as its limit. The x margin is the caller's (``ax.margins(x=0)`` puts
+    the outer bin edges on the sides of the axes). ``label`` is the sample's
+    legend entry. An empty sample draws nothing.
     """
     rows = df[[value] if weights is None else [value, weights]]
     rows = rows[np.isfinite(rows.to_numpy(dtype="float64")).all(axis=1)]
@@ -106,8 +105,6 @@ def histogram_panel(
                 zorder=zorder + 1,
                 label=None if fill else label,
             )
-    if x_margin is not None:
-        ax.margins(x=x_margin)
     if xlabel is not None:
         ax.set_xlabel(xlabel)
     if ylabel is not None:

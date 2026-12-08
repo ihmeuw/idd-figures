@@ -52,8 +52,6 @@ def heatmap_panel(
     text_style=None,
     edgecolor="none",
     linewidth=0.0,
-    tick_rotation=0,
-    tick_fontsize=None,
     xlabel=None,
     ylabel=None,
 ):
@@ -63,7 +61,9 @@ def heatmap_panel(
     and its ``value``. The columns run left to right in ``x_order`` and the rows
     top to bottom in ``y_order`` (the order of first appearance when None; a
     category not listed is not drawn). A cell with no row, or a missing value,
-    is left empty.
+    is left empty. Column ``k`` is centred on x = ``k``; row ``k`` of ``n`` is
+    centred on y = ``n - 1 - k``, so the first row is on top without the axis
+    being turned over.
 
     The colours come from ``cmap`` and ``norm`` (None: the values' own range);
     pass the same ``norm`` to ``ScalarMappable(norm, cmap)`` for the colour bar.
@@ -71,38 +71,30 @@ def heatmap_panel(
     cell, black on a light cell and white on a dark one; ``text_style`` is the
     text's keyword arguments over font size 8 (a ``color`` there replaces the
     black / white choice). ``edgecolor`` / ``linewidth`` draw the cells' borders.
-    The category names are the tick labels, the x ones turned by
-    ``tick_rotation``, at ``tick_fontsize``.
+    The category names are the tick labels; their rotation and font are the
+    caller's, set on the Axes, as are the limits.
     """
     columns = list(dict.fromkeys(df[x])) if x_order is None else list(x_order)
     index = list(dict.fromkeys(df[y])) if y_order is None else list(y_order)
     matrix = _cell_matrix(df, x=x, y=y, value=value, columns=columns, index=index)
+    top = len(index) - 1  # the first row is drawn at the highest y
     mesh = ax.pcolormesh(
         np.arange(len(columns) + 1) - 0.5,
         np.arange(len(index) + 1) - 0.5,
-        np.ma.masked_invalid(matrix),
+        np.ma.masked_invalid(matrix[::-1]),
         cmap=cmap,
         norm=norm,
         edgecolors=edgecolor,
         linewidth=linewidth,
     )
-    ax.set_xlim(-0.5, len(columns) - 0.5)
-    ax.set_ylim(len(index) - 0.5, -0.5)  # first row on top
     if fmt is not None:
         style = {"fontsize": 8, "ha": "center", "va": "center", **(text_style or {})}
         for (row, column), cell in np.ndenumerate(matrix):
             if np.isfinite(cell):
                 tone = {} if "color" in style else {"color": _text_colour(mesh.to_rgba(cell))}
-                ax.text(column, row, fmt.format(cell), **tone, **style)
-    font = {} if tick_fontsize is None else {"fontsize": tick_fontsize}
-    ax.set_xticks(
-        range(len(columns)),
-        [str(name) for name in columns],
-        rotation=tick_rotation,
-        ha="right" if 0 < tick_rotation < 90 else "center",
-        **font,
-    )
-    ax.set_yticks(range(len(index)), [str(name) for name in index], **font)
+                ax.text(column, top - row, fmt.format(cell), **tone, **style)
+    ax.set_xticks(range(len(columns)), [str(name) for name in columns])
+    ax.set_yticks(range(len(index)), [str(name) for name in reversed(index)])
     if xlabel is not None:
         ax.set_xlabel(xlabel)
     if ylabel is not None:

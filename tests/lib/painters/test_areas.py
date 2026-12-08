@@ -37,7 +37,9 @@ def test_bands_stack_from_zero_in_sorted_hue_order_and_return_the_axes():
     assert _band(c)[0] == (2000.0, 3.0, 3.5)
     assert _band(c)[2] == (2002.0, 5.0, 6.5)
     assert ax.get_legend_handles_labels()[1] == ["a", "b", "c"]
-    assert ax.get_xlim() == (2000.0, 2002.0)  # x_margin=0: the bands reach the sides
+    assert ax.get_xlim() != (2000.0, 2002.0)  # the x margin is not the painter's
+    ax.margins(x=0)
+    assert ax.get_xlim() == (2000.0, 2002.0)  # the caller makes the bands reach the sides
     assert ax.get_ylim()[0] == 0.0  # the stack stands on zero
     plt.close(fig)
 
@@ -60,7 +62,6 @@ def test_colors_labels_and_alpha_are_per_series():
         labels={"a": "first", "c": "_nolegend_"},
         alpha={"a": 0.5},
         zorder=3,
-        x_margin=None,
         xlabel="year",
         ylabel="share",
         **_KW,
@@ -70,7 +71,6 @@ def test_colors_labels_and_alpha_are_per_series():
     assert tuple(b.get_facecolor()[0]) == to_rgba("blue")
     assert a.get_zorder() == 3
     assert ax.get_legend_handles_labels()[1] == ["first", "b"]
-    assert ax.get_xlim() != (2000.0, 2002.0)  # the margin was left alone
     assert (ax.get_xlabel(), ax.get_ylabel()) == ("year", "share")
     plt.close(fig)
 
@@ -85,7 +85,6 @@ def test_color_col_by_series_draws_one_polygon_per_band_on_the_given_norm():
     assert bands.get_array().tolist() == [0.1, 0.5, 0.9]
     assert bands.norm is norm
     assert not ax.get_legend_handles_labels()[1]
-    assert ax.get_xlim() == (2000.0, 2002.0)
     assert ax.get_ylim()[0] == 0.0
     assert ax.get_ylim()[1] >= 6.5
     plt.close(fig)

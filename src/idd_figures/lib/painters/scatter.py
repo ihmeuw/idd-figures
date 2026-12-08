@@ -1,32 +1,29 @@
-"""General scatter painter: size/colour encoding, intervals, reference lines, shaded region.
+"""General scatter painter: size/colour encoding, reference lines, shaded region.
 
 Absorbs the AROC scatter, the "left behind" quadrant scatter, and the background
 scatter of the AID figures — they differ only in encodings (all parameters).
 
-A dot per row is also the mark of three charts that need no painter of their own:
-a dot with an interval per row (``xerr`` / ``yerr``), a dumbbell (two calls, the
-joining segment being the ``xerr`` of one of them) and a jittered strip
-(``jitter``; a second call with ``marker="_"`` and ``edgecolors=None`` marks each
-strip's centre). On a categorical axis the positions are the categories' codes
-(:func:`idd_figures.lib.colors.category_codes`) and the tick names are the caller's
-``ax.set_xticks``.
+A dot per row is also the mark of three charts that need no painter of their own,
+each a few calls on one Axes (the layers of a ``layers_panel`` cell in a grid):
+a dot with an interval per row (:func:`annotations.interval_bars`, then the
+dots), a dumbbell (``interval_bars`` between the two ends, then a call per end)
+and a jittered strip (``jitter``; a second call with ``marker="_"`` and
+``edgecolors=None`` marks each strip's centre). A text beside chosen points is
+:func:`annotations.point_labels`. On a categorical axis the positions are the
+categories' codes (:func:`idd_figures.lib.colors.category_codes`) and the tick
+names are the caller's ``ax.set_xticks``.
 """
 
 from __future__ import annotations
-
-from collections.abc import Mapping
 
 import matplotlib.pyplot as plt
 import numpy as np
 from matplotlib.patches import Rectangle
 from matplotlib.transforms import Bbox, blended_transform_factory
 
-from idd_figures.lib.painters.annotations import interval_bars, point_labels, reference_lines
-
 __all__ = ["plot_scatter", "scatter_panel"]
 
 _SHADE_KEYS = {"x", "y", "color", "alpha", "text", "anchor", "text_style"}
-_LINE_STYLE_KEYS = ("color", "linestyle", "linewidth", "zorder")
 # anchor name -> (the rectangle's left side?, its lower side?)
 _ANCHORS = {
     "lower left": (True, True),
@@ -167,22 +164,20 @@ def _jittered(df, x, y, jitter, seed):
 
 
 def _draw_ref_lines(ax, ref_lines):
-    """``ref_lines``: one mapping of ``reference_lines`` arguments, or several.
-
-    A vertical line is drawn at half opacity unless its mapping sets ``alpha``:
-    that is how this painter has always drawn ``{"v": [...]}``.
-    """
+    """Dashed grey lines at the ``h`` (y) and ``v`` (x) values of ``ref_lines``."""
     if not ref_lines:
         return
-    for one in [ref_lines] if isinstance(ref_lines, Mapping) else ref_lines:
-        spec = dict(one)
-        if "v" in spec and "alpha" not in spec:
-            vertical = spec.pop("v")
-            reference_lines(ax, **spec)
-            style = {key: spec[key] for key in _LINE_STYLE_KEYS if key in spec}
-            reference_lines(ax, v=vertical, alpha=0.5, **style)
-        else:
-            reference_lines(ax, **spec)
+    unknown = set(ref_lines) - {"h", "v"}
+    if unknown:
+        msg = (
+            f"ref_lines takes 'h' and 'v'; got {sorted(unknown)}. Any other reference line "
+            "is a call of annotations.reference_lines on the same Axes"
+        )
+        raise ValueError(msg)
+    for yv in np.atleast_1d(ref_lines.get("h", [])):
+        ax.axhline(yv, color="grey", ls="--", lw=0.8, zorder=1)
+    for xv in np.atleast_1d(ref_lines.get("v", [])):
+        ax.axvline(xv, color="grey", ls="--", lw=0.8, alpha=0.5, zorder=1)
 
 
 def scatter_panel(
@@ -211,15 +206,9 @@ def scatter_panel(
     color_col=None,
     cmap="viridis",
     norm=None,
-    xerr=None,
-    yerr=None,
-    err_style=None,
     jitter=None,
     seed=0,
     rasterized=False,
-    text=None,
-    text_where=None,
-    text_style=None,
 ):
     """Draw a scatter onto ``ax`` and return ``ax``.
 
@@ -234,21 +223,16 @@ def scatter_panel(
     ``norm`` to every call that shares a colour bar, and build the bar from
     ``ScalarMappable(norm, cmap)``.
 
-    ``xerr`` / ``yerr`` are ``(lo, hi)`` column pairs holding each row's interval
-    ENDS, drawn under the marks (``err_style``: the keyword arguments of
-    :func:`annotations.interval_bars`). ``jitter`` adds uniform noise to the
-    positions: a half-width in data units for x, or an ``(x, y)`` pair;
-    ``seed`` fixes it. ``rasterized`` rasterizes the marks (tens of thousands of
-    points in a vector file).
+    ``jitter`` adds uniform noise to the positions: a half-width in data units
+    for x, or an ``(x, y)`` pair; ``seed`` fixes it. ``rasterized`` rasterizes
+    the marks (tens of thousands of points in a vector file).
 
-    ``text`` names a column written beside each point, for the rows where the
-    boolean column ``text_where`` is true when that is given (``text_style``: the
-    keyword arguments of :func:`annotations.point_labels`).
-
-    ``ref_lines`` is a mapping of :func:`annotations.reference_lines` arguments
-    (``{"h": [...], "v": [...]}``, ``identity``, ``slopes``, the line style), or
-    a list of them for lines in several styles. A vertical line is drawn at half
-    opacity unless its mapping sets ``alpha``.
+    ``ref_lines`` is ``{"h": [...], "v": [...]}``: dashed grey lines at those y
+    and x values, as this painter has always drawn them. Any other reference
+    line, or another style, is a separate call on the same Axes
+    (:func:`annotations.reference_lines`), as are an interval per row
+    (:func:`annotations.interval_bars`) and a text beside chosen points
+    (:func:`annotations.point_labels`).
 
     ``shade`` is ``{"x": (x0, x1), "y": (y0, y1), "color": ..., "alpha": ...,
     "text": ..., "anchor": ..., "text_style": {...}}`` for a highlighted
@@ -265,10 +249,6 @@ def scatter_panel(
         _draw_shade(ax, shade)
     if jitter is not None:
         df = _jittered(df, x, y, jitter, seed)
-    if xerr is not None or yerr is not None:
-        interval_bars(
-            ax, df, x=x, y=y, xerr=xerr, yerr=yerr, **{"zorder": zorder - 0.5, **(err_style or {})}
-        )
 
     marks = {
         "alpha": alpha,
@@ -303,8 +283,6 @@ def scatter_panel(
         ax.scatter(df[x], df[y], s=s_default if s is None else s, label=label, **encoding, **marks)
 
     _draw_ref_lines(ax, ref_lines)
-    if text is not None:
-        point_labels(ax, df, x=x, y=y, text=text, where=text_where, **(text_style or {}))
     if xlabel is not None:
         ax.set_xlabel(xlabel)
     if ylabel is not None:

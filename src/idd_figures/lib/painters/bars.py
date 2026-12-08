@@ -71,16 +71,13 @@ def _unstick_floating(bars, starts, *, horizontal):
             sticky.clear()  # type: ignore[union-attr]  # a list at run time
 
 
-def _category_ticks(ax, names, *, horizontal, rotation, fontsize):
-    """Name the category axis' slots 0, 1, 2, ... (font size untouched when None)."""
+def _category_ticks(ax, names, *, horizontal):
+    """Name the category axis' slots 0, 1, 2, ...: the painter assigns them, so it names them."""
     text = [str(name) for name in names]
-    font = {} if fontsize is None else {"fontsize": fontsize}
     if horizontal:
-        ax.set_yticks(range(len(text)), text, rotation=rotation, **font)
+        ax.set_yticks(range(len(text)), text)
     else:
-        # a label turned between flat and upright ends at its tick instead of straddling it
-        ha = "right" if 0 < rotation < 90 else "center"
-        ax.set_xticks(range(len(text)), text, rotation=rotation, ha=ha, **font)
+        ax.set_xticks(range(len(text)), text)
 
 
 def bars_panel(
@@ -108,8 +105,6 @@ def bars_panel(
     zorder=None,
     value_fmt=None,
     value_style=None,
-    tick_rotation=0,
-    tick_fontsize=None,
     xlabel=None,
     ylabel=None,
 ):
@@ -118,8 +113,9 @@ def bars_panel(
     ``df`` is tidy: ``x`` names the bar's category, ``value`` its length and
     ``hue`` (optional) its series. Each category has a slot at 0, 1, 2, ... in
     ``x_order`` (the order of first appearance when None; a category not listed
-    is not drawn), named on the category axis at ``tick_rotation`` /
-    ``tick_fontsize``. The series are drawn in ``hue_order`` (sorted when None;
+    is not drawn), named on the category axis (the tick labels' rotation and
+    font are the caller's, set on the Axes). The series are drawn in
+    ``hue_order`` (sorted when None;
     a value not listed is not drawn), as in :func:`lines.lines_panel`;
     ``colors`` and ``labels`` are one value or a dict keyed by hue value. A
     category and hue pair has at most one row.
@@ -199,9 +195,7 @@ def bars_panel(
             ax.bar_label(
                 bars, fmt=value_fmt, **{"fontsize": 7, "padding": 1, **(value_style or {})}
             )
-    _category_ticks(
-        ax, slots, horizontal=horizontal, rotation=tick_rotation, fontsize=tick_fontsize
-    )
+    _category_ticks(ax, slots, horizontal=horizontal)
     if xlabel is not None:
         ax.set_xlabel(xlabel)
     if ylabel is not None:
@@ -273,8 +267,6 @@ def range_bars_panel(
     dot_s=3,
     dot_alpha=0.15,
     ylabel=None,
-    tick_rotation=90,
-    tick_fontsize=8,
 ):
     """Draw ranked range bars onto ``ax`` and return ``ax``.
 
@@ -289,7 +281,7 @@ def range_bars_panel(
     the range and of the mean tick in points, ``med_s`` the median diamond's
     size, ``dot_s`` / ``dot_alpha`` the unit dots' size and opacity. The tick
     labels are the ``name_col`` values (the group ids when the frame lacks that
-    column), turned by ``tick_rotation`` at ``tick_fontsize``. ``ylabel`` labels
+    column), upright at 8 points as this painter has always drawn them. ``ylabel`` labels
     the y-axis (None: no label, or "relative to group mean" when ``relative``).
     """
     colors = colors or {}
@@ -347,7 +339,7 @@ def range_bars_panel(
 
     ax.set_xticks(x)
     labels = wide[name_col] if name_col in wide.columns else wide.index
-    ax.set_xticklabels(labels, rotation=tick_rotation, fontsize=tick_fontsize)
+    ax.set_xticklabels(labels, rotation=90, fontsize=8)
     ax.set_xlim(-0.7, len(wide) - 0.3)
     if relative:
         ax.set_yscale("log", base=2)

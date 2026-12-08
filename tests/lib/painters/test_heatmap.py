@@ -19,10 +19,11 @@ _KW = {"x": "other", "y": "spec", "value": "agree"}
 
 
 def _matrix(ax):
+    """The drawn values with the frame's first row first (the mesh holds the bottom row first)."""
     mesh = ax.collections[0]
     return np.ma.filled(mesh.get_array().astype(float), np.nan).reshape(
         mesh.get_coordinates().shape[0] - 1, -1
-    )
+    )[::-1]
 
 
 def test_cells_follow_first_appearance_with_the_first_row_on_top():
@@ -36,9 +37,9 @@ def test_cells_follow_first_appearance_with_the_first_row_on_top():
     assert np.isnan(matrix[1, 1])  # no row for this cell
     assert matrix[1, 2] == 0.9
     assert [t.get_text() for t in ax.get_xticklabels()] == ["p", "q", "r"]
-    assert [t.get_text() for t in ax.get_yticklabels()] == ["one", "two"]
-    assert ax.get_xlim() == (-0.5, 2.5)
-    assert ax.get_ylim() == (1.5, -0.5)  # inverted: "one" is the top row
+    assert [t.get_text() for t in ax.get_yticklabels()] == ["two", "one"]  # bottom to top
+    assert ax.get_xlim() == (-0.5, 2.5)  # the mesh's own extent: the painter sets no limit
+    assert ax.get_ylim() == (-0.5, 1.5)  # the axis is not turned over; "one" is drawn at y = 1
     assert not ax.texts
     plt.close(fig)
 
@@ -52,7 +53,7 @@ def test_orders_arrange_the_cells_and_leave_out_what_is_not_listed():
     assert np.isnan(matrix[0 + 1, 0])
     assert matrix[1, 1] == 1.0
     assert np.isnan(matrix[2]).all()  # "three" has no rows
-    assert [t.get_text() for t in ax.get_yticklabels()] == ["two", "one", "three"]
+    assert [t.get_text() for t in ax.get_yticklabels()] == ["three", "one", "two"]  # bottom to top
     plt.close(fig)
 
 
@@ -71,11 +72,11 @@ def test_fmt_writes_each_value_dark_on_light_and_light_on_dark():
     fig, ax = plt.subplots()
     heatmap_panel(ax, _DF, cmap="Greys", norm=Normalize(0, 1), fmt="{:.1f}", **_KW)
     written = {(t.get_position(), t.get_text()): t.get_color() for t in ax.texts}
-    assert written == {
-        ((0, 0), "1.0"): "white",  # the darkest cell
-        ((1, 0), "0.1"): "black",
-        ((0, 1), "0.5"): "black",  # mid grey, luminance 0.59: still a light cell
-        ((2, 1), "0.9"): "white",
+    assert written == {  # the first row, "one", is at y = 1
+        ((0, 1), "1.0"): "white",  # the darkest cell
+        ((1, 1), "0.1"): "black",
+        ((0, 0), "0.5"): "black",  # mid grey, luminance 0.59: still a light cell
+        ((2, 0), "0.9"): "white",
     }
     assert len(ax.texts) == 4  # the empty cells carry no text
     assert {t.get_fontsize() for t in ax.texts} == {8.0}
@@ -90,12 +91,12 @@ def test_text_style_overrides_the_size_and_the_colour():
     plt.close(fig)
 
 
-def test_tick_options_and_axis_labels():
+def test_axis_labels_are_set_and_the_tick_style_is_left_to_the_caller():
     fig, ax = plt.subplots()
-    heatmap_panel(ax, _DF, tick_rotation=45, tick_fontsize=6, xlabel="other", ylabel="spec", **_KW)
+    untouched = ax.get_xticklabels()[0].get_fontsize()
+    heatmap_panel(ax, _DF, xlabel="other", ylabel="spec", **_KW)
     tick = ax.get_xticklabels()[0]
-    assert (tick.get_rotation(), tick.get_ha(), tick.get_fontsize()) == (45.0, "right", 6.0)
-    assert ax.get_yticklabels()[0].get_fontsize() == 6.0
+    assert (tick.get_rotation(), tick.get_fontsize()) == (0.0, untouched)
     assert (ax.get_xlabel(), ax.get_ylabel()) == ("other", "spec")
     plt.close(fig)
 

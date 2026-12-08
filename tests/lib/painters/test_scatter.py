@@ -7,7 +7,7 @@ import pytest
 from matplotlib.colors import Normalize, to_rgba
 
 from idd_figures.lib.colors import category_codes
-from idd_figures.lib.painters.annotations import interval_bars
+from idd_figures.lib.painters.annotations import interval_bars, point_labels, reference_lines
 from idd_figures.lib.painters.scatter import _OpenRectangle, scatter_panel
 
 _DF = pd.DataFrame(
@@ -42,22 +42,17 @@ def test_legacy_ref_lines_keep_their_look():
     plt.close(fig)
 
 
-def test_ref_lines_take_the_full_vocabulary_and_a_list_of_styles():
+def test_other_reference_lines_are_a_separate_call_and_other_keys_raise():
     fig, ax = plt.subplots()
-    scatter_panel(
-        ax,
-        _DF,
-        x="x",
-        y="y",
-        ref_lines=[
-            {"identity": True, "color": "black"},
-            {"v": [2.5], "linestyle": ":", "alpha": 1.0},
-        ],
-    )
+    scatter_panel(ax, _DF, x="x", y="y")
+    reference_lines(ax, identity=True, color="black")
+    reference_lines(ax, v=[2.5], linestyle=":", alpha=1.0)
     identity, vertical = ax.lines
     assert identity.get_color() == "black"
     assert vertical.get_linestyle() == ":"
     assert vertical.get_alpha() == 1.0
+    with pytest.raises(ValueError, match="identity"):
+        scatter_panel(ax, _DF, x="x", y="y", ref_lines={"h": 0, "identity": True})
     plt.close(fig)
 
 
@@ -107,30 +102,18 @@ def test_color_col_and_hue_together_raise():
     plt.close(fig)
 
 
-def test_xerr_and_yerr_draw_interval_ends_under_the_marks():
+def test_intervals_are_a_separate_call_drawn_under_the_marks():
     fig, ax = plt.subplots()
-    scatter_panel(
-        ax,
-        _DF,
-        x="x",
-        y="y",
-        xerr=("lo", "hi"),
-        yerr=("lo", "hi"),
-        err_style={"color": "red", "linewidth": 2.0},
+    interval_bars(
+        ax, _DF, x="x", y="y", xerr=("lo", "hi"), yerr=("lo", "hi"), color="red", linewidth=2.0
     )
+    scatter_panel(ax, _DF, x="x", y="y")
     horizontal, vertical, marks = ax.collections
     assert _segments(horizontal)[0] == [[0.5, 2.0], [1.5, 2.0]]
     assert _segments(vertical)[0] == [[1.0, 0.5], [1.0, 1.5]]
     assert tuple(horizontal.get_color()[0]) == to_rgba("red")
     assert horizontal.get_linewidth()[0] == 2.0
     assert horizontal.get_zorder() < marks.get_zorder()
-    plt.close(fig)
-
-
-def test_an_unknown_err_style_key_raises():
-    fig, ax = plt.subplots()
-    with pytest.raises(TypeError, match="colour"):
-        scatter_panel(ax, _DF, x="x", y="y", xerr=("lo", "hi"), err_style={"colour": "red"})
     plt.close(fig)
 
 
@@ -174,9 +157,10 @@ def test_rasterized_reaches_the_marks():
     plt.close(fig)
 
 
-def test_text_labels_the_chosen_rows():
+def test_text_beside_chosen_points_is_a_separate_call():
     fig, ax = plt.subplots()
-    scatter_panel(ax, _DF, x="x", y="y", text="name", text_where="flag", text_style={"fontsize": 9})
+    scatter_panel(ax, _DF, x="x", y="y")
+    point_labels(ax, _DF, x="x", y="y", text="name", where="flag", fontsize=9)
     assert [t.get_text() for t in ax.texts] == ["p", "s"]
     assert ax.texts[0].get_fontsize() == 9
     plt.close(fig)
@@ -265,13 +249,12 @@ def test_shade_rejects_unknown_keys_and_anchors(shade):
 # --- the charts that are compositions of scatter_panel, not painters of their own ---
 
 
-def test_dot_interval_chart_is_a_scatter_with_xerr_on_category_codes():
+def test_dot_interval_chart_is_intervals_then_hollow_dots_on_category_codes():
     names = ["north", "south", "east", "west"]
     df = _DF.assign(row=category_codes(names, names))
     fig, ax = plt.subplots()
-    scatter_panel(
-        ax, df, x="x", y="row", xerr=("lo", "hi"), color="white", edgecolors="C0", linewidths=1.0
-    )
+    interval_bars(ax, df, x="x", y="row", xerr=("lo", "hi"))
+    scatter_panel(ax, df, x="x", y="row", color="white", edgecolors="C0", linewidths=1.0)
     ax.set_yticks(range(len(names)), names)
     intervals, dots = ax.collections
     assert len(_segments(intervals)) == 4
@@ -280,10 +263,11 @@ def test_dot_interval_chart_is_a_scatter_with_xerr_on_category_codes():
     plt.close(fig)
 
 
-def test_dumbbell_is_two_scatters_and_the_segment_runs_either_way():
+def test_dumbbell_is_a_segment_and_two_scatters_and_the_segment_runs_either_way():
     df = pd.DataFrame({"row": [0.0, 1.0], "start": [1.0, 5.0], "end": [3.0, 2.0]})
     fig, ax = plt.subplots()
-    scatter_panel(ax, df, x="start", y="row", color="0.5", xerr=("start", "end"))
+    interval_bars(ax, df, x="start", y="row", xerr=("start", "end"))
+    scatter_panel(ax, df, x="start", y="row", color="0.5")
     scatter_panel(ax, df, x="end", y="row", color="C0")
     segment, starts, ends = ax.collections
     # row 1 ends below its start; the segment is drawn all the same

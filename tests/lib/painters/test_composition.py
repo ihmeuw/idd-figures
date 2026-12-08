@@ -195,10 +195,17 @@ def test_arrows_leave_the_corner_labels_alone_unless_given():
     plt.close(fig)
 
 
-def test_arrows_without_normalize_use_the_shares_as_given():
-    shares = _MOVES.assign(t0=0.6, l0=0.2, r0=0.2).iloc[[0]]
+def test_arrows_are_placed_where_the_axes_places_points_on_any_scale():
+    shares = _MOVES.iloc[[0]]
+    ends = [*_ENDS["start"], *_ENDS["end"]]
+    scaled = shares.assign(**{name: shares[name] * 5.0 for name in ends})
     fig, tax = _ternary()
-    composition_arrows_panel(tax, shares, normalize=False, **_ENDS)
-    tails = tax.transProjection.transform(shares[_ENDS["start"]].to_numpy())
-    assert np.allclose(tax.collections[0].get_offsets(), tails)
+    composition_arrows_panel(tax, shares, **_ENDS)
+    composition_arrows_panel(tax, scaled, **_ENDS)
+    first, second = tax.collections
+    tails = tax.transProjection.transform(shares[list(_ENDS["start"])].to_numpy())
+    assert np.allclose(first.get_offsets(), tails)
+    assert np.allclose(second.get_offsets(), tails)  # the Axes scales every point to its sum
+    assert np.allclose(first.U, second.U)
+    assert np.allclose(first.V, second.V)
     plt.close(fig)

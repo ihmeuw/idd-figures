@@ -16,7 +16,7 @@ from __future__ import annotations
 import numpy as np
 
 from idd_figures.lib.frames import flagged
-from idd_figures.lib.style import ordered_legend
+from idd_figures.lib.style import ordered_legend, per_series
 
 __all__ = ["axes_legend", "corner_text", "interval_bars", "point_labels", "reference_lines"]
 
@@ -82,6 +82,7 @@ def interval_bars(
     xerr=None,
     yerr=None,
     where=None,
+    hue=None,
     color="0.6",
     linewidth=0.8,
     linestyle="-",
@@ -97,9 +98,28 @@ def interval_bars(
     need not lie inside its interval, so the pair can also be the two ends of a
     dumbbell. ``where`` names a boolean column; only its true rows get a segment.
     ``capsize`` ends each segment with a cap reaching that many points to either
-    side (0: no caps).
+    side (0: no caps). ``color`` is one colour, or with ``hue`` (a column) a dict
+    keyed by that column's values, so the segments can take the colours of the
+    series they belong to.
     """
     rows = df if where is None else flagged(df, where)
+    if hue is not None:
+        for key, group in rows.groupby(hue, sort=False):
+            interval_bars(
+                ax,
+                group,
+                x=x,
+                y=y,
+                xerr=xerr,
+                yerr=yerr,
+                color=per_series(color, key),
+                linewidth=linewidth,
+                linestyle=linestyle,
+                alpha=alpha,
+                zorder=zorder,
+                capsize=capsize,
+            )
+        return ax
     style = {
         "colors": color,
         "linewidths": linewidth,
@@ -134,6 +154,7 @@ def point_labels(
     y,
     text,
     where=None,
+    hue=None,
     offset=(2, 2),
     fontsize=6,
     color=None,
@@ -144,19 +165,22 @@ def point_labels(
     ``where`` names a boolean column; only its true rows are labelled. ``offset``
     is the text's shift from the point in points, the same for every label:
     nothing here moves a label off another label or off a mark. Rows with a
-    missing coordinate or a missing text are skipped. ``text_kwargs`` pass to
-    ``Axes.annotate`` verbatim.
+    missing coordinate or a missing text are skipped. ``color`` is one colour,
+    or with ``hue`` (a column) a dict keyed by that column's values, so a label
+    can take the colour of the series its point belongs to. ``text_kwargs`` pass
+    to ``Axes.annotate`` verbatim.
     """
     rows = df if where is None else flagged(df, where)
     rows = rows.dropna(subset=[x, y, text])
-    for x_value, y_value, value in zip(rows[x], rows[y], rows[text], strict=True):
+    tones = [color] * len(rows) if hue is None else [per_series(color, key) for key in rows[hue]]
+    for x_value, y_value, value, tone in zip(rows[x], rows[y], rows[text], tones, strict=True):
         ax.annotate(
             str(value),
             (x_value, y_value),
             xytext=offset,
             textcoords="offset points",
             fontsize=fontsize,
-            color=color,
+            color=tone,
             **text_kwargs,
         )
     return ax

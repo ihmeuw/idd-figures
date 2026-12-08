@@ -9,7 +9,6 @@ from __future__ import annotations
 import matplotlib.pyplot as plt
 
 from idd_figures.lib.frames import flagged
-from idd_figures.lib.painters.annotations import interval_bars, point_labels
 
 __all__ = ["plot_trajectory", "trajectory_panel"]
 
@@ -36,13 +35,6 @@ def trajectory_panel(
     marker_where=None,
     end_values=None,
     end_hollow=(False, False),
-    xerr=None,
-    yerr=None,
-    err_where=None,
-    err_style=None,
-    text=None,
-    text_where=None,
-    text_style=None,
     labels=None,
 ):
     """Draw connected trajectory(ies) onto ``ax`` and return ``ax``.
@@ -59,14 +51,13 @@ def trajectory_panel(
     last when None); ``end_hollow`` gives the first or the last end marker a
     white face with an edge in the path's colour.
 
-    ``xerr`` / ``yerr`` are ``(lo, hi)`` column pairs holding interval ENDS,
-    drawn in the path's colour for every row, or for the rows where the boolean
-    column ``err_where`` is true (``err_style``: the keyword arguments of
-    :func:`annotations.interval_bars`). ``text`` names a column written beside
-    the points in the path's colour, for the rows where the boolean column
-    ``text_where`` is true when that is given (``text_style``: the keyword
-    arguments of :func:`annotations.point_labels`). ``labels`` maps a group to
-    the legend label of its line; a group without one gets no legend entry.
+    ``labels`` maps a group to the legend label of its line; a group without one
+    gets no legend entry.
+
+    An interval at chosen points and a text beside them are separate calls on
+    the same Axes (:func:`annotations.interval_bars`,
+    :func:`annotations.point_labels`; both take ``hue`` with a colour per group,
+    so they can follow the paths' colours).
     """
     colors = colors or {}
     labels = labels or {}
@@ -85,10 +76,6 @@ def trajectory_panel(
                 alpha=alpha,
                 zorder=zorder + 1,
             )
-        if xerr is not None or yerr is not None:
-            style = {"color": c, "linewidth": 0.6, "alpha": 0.6, "zorder": zorder + 1}
-            style.update(err_style or {})
-            interval_bars(ax, g, x=x, y=y, xerr=xerr, yerr=yerr, where=err_where, **style)
         if end_markers and len(g):
             ends = end_values if end_values is not None else (g[order].min(), g[order].max())
             for val, mk, hollow in zip(ends, end_markers, end_hollow, strict=True):
@@ -99,10 +86,6 @@ def trajectory_panel(
                     else {"color": c, "edgecolors": edgecolors}
                 )
                 ax.scatter(pt[x], pt[y], s=end_s, marker=mk, zorder=zorder + 2, **face)
-        if text is not None:
-            point_labels(
-                ax, g, x=x, y=y, text=text, where=text_where, **{"color": c, **(text_style or {})}
-            )
 
     if group is None:
         _draw(df, color, None)

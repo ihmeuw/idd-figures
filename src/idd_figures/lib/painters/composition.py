@@ -58,7 +58,9 @@ def composition_panel(
     ``ScalarMappable(norm, cmap)``. ``text`` names a column written beside the
     points, for the rows where the boolean column ``text_where`` is true when
     that is given (``text_style``: the keyword arguments of
-    :func:`annotations.point_labels`).
+    :func:`annotations.point_labels`). It is an argument here, where on a plain
+    Axes it is a separate call, because a label's place is this painter's
+    projection of the three shares, which a caller does not have.
 
     ``unit_triangle`` outlines the triangle of shares between 0 and 1: ``True``,
     or a dict of ``Axes.plot`` line options over the default thin black line.
@@ -127,15 +129,15 @@ def composition_arrows_panel(
     color="C0",
     width=0.004,
     alpha=0.8,
-    normalize=True,
     labels=None,
     zorder=None,
 ):
     """Draw one arrow per row between two share points on a ternary Axes; return ``tax``.
 
     ``start`` and ``end`` are the (top, left, right) column triples of the
-    arrow's tail and head. With ``normalize`` each triple is rescaled to sum to
-    1 per row. ``tax`` must be a ``projection="ternary"`` Axes.
+    arrow's tail and head. Each triple is placed where the ternary Axes places
+    any point: scaled so that it sums to the Axes' ``ternary_sum``. ``tax`` must
+    be a ``projection="ternary"`` Axes.
 
     With ``color_col`` the arrows are coloured by that column through ``cmap``
     and ``norm`` (build the colour bar from ``ScalarMappable(norm, cmap)`` on the
@@ -146,9 +148,11 @@ def composition_arrows_panel(
     """
     tails = df[list(start)].to_numpy(dtype="float64")
     heads = df[list(end)].to_numpy(dtype="float64")
-    if normalize:
-        tails = tails / tails.sum(axis=1, keepdims=True)
-        heads = heads / heads.sum(axis=1, keepdims=True)
+    # The Axes scales every point to its ternary_sum; the step between two points is
+    # only tail-to-head when both ends are on that scale.
+    total = tax.ternary_sum
+    tails = tails / tails.sum(axis=1, keepdims=True) * total
+    heads = heads / heads.sum(axis=1, keepdims=True) * total
     steps = heads - tails
     # angles/scale_units/scale: the arrow runs exactly from its tail to its head
     options = {"angles": "xy", "scale_units": "xy", "scale": 1, "width": width, "alpha": alpha}

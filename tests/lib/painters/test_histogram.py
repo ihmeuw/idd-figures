@@ -95,17 +95,14 @@ def test_fill_false_draws_the_outline_alone_in_the_colour():
     plt.close(fig)
 
 
-def test_x_margin_zero_puts_the_outer_edges_on_the_axes_sides():
+def test_the_x_margin_is_left_to_the_caller():
     fig, ax = plt.subplots()
-    histogram_panel(ax, _DF, value="v", bins=_EDGES, x_margin=0, xlabel="value", ylabel="rows")
-    assert ax.get_xlim() == (0.0, 3.0)
-    assert (ax.get_xlabel(), ax.get_ylabel()) == ("value", "rows")
-    plt.close(fig)
-
-    fig, ax = plt.subplots()
-    histogram_panel(ax, _DF, value="v", bins=_EDGES)
+    histogram_panel(ax, _DF, value="v", bins=_EDGES, xlabel="value", ylabel="rows")
     low, high = ax.get_xlim()
     assert low < 0.0 and high > 3.0  # matplotlib's own margin, left alone
+    assert (ax.get_xlabel(), ax.get_ylabel()) == ("value", "rows")
+    ax.margins(x=0)
+    assert ax.get_xlim() == (0.0, 3.0)  # the caller puts the outer edges on the sides
     plt.close(fig)
 
 

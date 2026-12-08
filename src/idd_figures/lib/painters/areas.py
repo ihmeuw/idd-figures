@@ -113,7 +113,6 @@ def areas_panel(
     cmap="viridis",
     norm=None,
     color_by="series",
-    x_margin=0.0,
     xlabel=None,
     ylabel=None,
 ):
@@ -136,9 +135,9 @@ def areas_panel(
     ``linewidth`` is the width of each polygon's edge, drawn in its own colour.
     None is no edge, except with ``color_by="segment"``, where it is 0.3 points:
     that closes the hairlines antialiasing leaves between the stretches of a
-    band (pass 0 for none). ``x_margin`` is the x margin set on the axes (the bands
-    reach the sides at 0); None leaves it alone. The stack stands on zero, which
-    the axis keeps as its limit.
+    band (pass 0 for none). The x margin is the caller's (``ax.margins(x=0)`` makes
+    the bands reach the sides). The stack stands on zero, which the axis keeps as
+    its limit.
     """
     if color_col is not None and (colors or labels):
         msg = (
@@ -185,8 +184,6 @@ def areas_panel(
             )
             if k == 0:
                 band.sticky_edges.y.append(0.0)
-    if x_margin is not None:
-        ax.margins(x=x_margin)
     if xlabel is not None:
         ax.set_xlabel(xlabel)
     if ylabel is not None:

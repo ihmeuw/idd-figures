@@ -5,6 +5,7 @@ import numpy as np
 import pandas as pd
 from matplotlib.colors import to_rgba
 
+from idd_figures.lib.painters.annotations import interval_bars, point_labels
 from idd_figures.lib.painters.trajectory import trajectory_panel
 
 _DF = pd.DataFrame(
@@ -71,19 +72,21 @@ def test_end_hollow_gives_a_white_face_and_an_edge_in_the_path_colour():
     plt.close(fig)
 
 
-def test_intervals_are_drawn_in_the_path_colour_on_the_chosen_rows():
+def test_intervals_follow_the_paths_colours_as_a_separate_call():
+    colors = {"a": "red", "b": "blue"}
     fig, ax = plt.subplots()
-    trajectory_panel(
+    trajectory_panel(ax, _DF, group="unit", colors=colors, marker_s=None, end_markers=None, **_KW)
+    interval_bars(
         ax,
         _DF,
-        group="unit",
-        colors={"a": "red", "b": "blue"},
-        marker_s=None,
-        end_markers=None,
+        x="x",
+        y="y",
         xerr=("lo", "hi"),
-        err_where="is_end",
-        err_style={"linewidth": 2.0},
-        **_KW,
+        where="is_end",
+        hue="unit",
+        color=colors,
+        linewidth=2.0,
+        alpha=0.6,
     )
     bars_a, bars_b = ax.collections
     assert len(bars_a.get_segments()) == 2
@@ -94,17 +97,12 @@ def test_intervals_are_drawn_in_the_path_colour_on_the_chosen_rows():
     plt.close(fig)
 
 
-def test_text_is_written_in_the_path_colour_on_the_chosen_rows():
+def test_text_follows_the_paths_colours_as_a_separate_call():
+    colors = {"a": "red", "b": "blue"}
     fig, ax = plt.subplots()
-    trajectory_panel(
-        ax,
-        _DF,
-        group="unit",
-        colors={"a": "red", "b": "blue"},
-        text="name",
-        text_where="is_end",
-        text_style={"fontsize": 8},
-        **_KW,
+    trajectory_panel(ax, _DF, group="unit", colors=colors, **_KW)
+    point_labels(
+        ax, _DF, x="x", y="y", text="name", where="is_end", hue="unit", color=colors, fontsize=8
     )
     assert [t.get_text() for t in ax.texts] == ["a0", "a3", "b0", "b2"]
     assert [t.get_color() for t in ax.texts] == ["red", "red", "blue", "blue"]

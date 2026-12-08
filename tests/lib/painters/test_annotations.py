@@ -5,6 +5,7 @@ import numpy as np
 import pandas as pd
 import pytest
 from matplotlib.collections import PathCollection
+from matplotlib.colors import to_rgba
 
 from idd_figures.lib.painters.annotations import (
     axes_legend,
@@ -222,4 +223,32 @@ def test_interval_caps_mark_both_ends_in_points():
     fig, ax = plt.subplots()
     interval_bars(ax, df, x="x", y="y", xerr=("lo", "hi"))
     assert not [c for c in ax.collections if isinstance(c, PathCollection)]  # none by default
+    plt.close(fig)
+
+
+def test_point_labels_take_a_colour_per_hue_value():
+    df = pd.DataFrame({"x": [1.0, 2.0], "y": [1.0, 2.0], "name": ["p", "q"], "g": ["a", "b"]})
+    fig, ax = plt.subplots()
+    point_labels(ax, df, x="x", y="y", text="name", hue="g", color={"a": "red", "b": "blue"})
+    assert [t.get_color() for t in ax.texts] == ["red", "blue"]
+    plt.close(fig)
+
+
+def test_interval_bars_take_a_colour_per_hue_value_and_one_colour_for_all():
+    df = pd.DataFrame(
+        {"x": [1.0, 2.0], "y": [1.0, 2.0], "lo": [0.5, 1.5], "hi": [1.5, 2.5], "g": ["b", "a"]}
+    )
+    fig, ax = plt.subplots()
+    out = interval_bars(
+        ax, df, x="x", y="y", xerr=("lo", "hi"), hue="g", color={"a": "red", "b": "blue"}
+    )
+    assert out is ax
+    first, second = ax.collections  # one collection per group, in the rows' order
+    assert tuple(first.get_color()[0]) == to_rgba("blue")
+    assert tuple(second.get_color()[0]) == to_rgba("red")
+    plt.close(fig)
+
+    fig, ax = plt.subplots()
+    interval_bars(ax, df, x="x", y="y", xerr=("lo", "hi"), hue="g", color="green")
+    assert {tuple(c.get_color()[0]) for c in ax.collections} == {to_rgba("green")}
     plt.close(fig)
