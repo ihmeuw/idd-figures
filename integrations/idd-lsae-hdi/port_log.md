@@ -654,7 +654,8 @@ For idd-figures:
 - Closed 2026-12-08: `facet_grid` takes each panel's scale from a function of the panel
   (abeae4c), for a grid with one log panel.
 - Closed 2026-12-08: `CHANGES.md` lists what a consumer has to act on when it moves its
-  lock. The other consumer repos have not been told of it.
+  lock. The other consumer repos (idd-forecast-malaria, idd-forecast-mbp, idd-tc-mortality)
+  were told on 2026-12-09, by a note in each one's `inbox/` that points to it.
 
 For Bobby, in their repo:
 
