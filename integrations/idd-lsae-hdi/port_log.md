@@ -495,12 +495,15 @@ old names (`"panel:0_0"` is now `"0_0"`).
 
 ## The removal gate
 
-Not done; it waits for Bobby. What would go: 15 painter modules (2,416 lines; every module
-of `lib/figures/painters/` but `__init__.py` and `schematic.py`), `lib/figures/layouts/`
-(2 files, 526 lines), and their tests (17 files, 1,799 lines). Evidence: with those modules
-made unimportable (`removal_check/blocker.py`, a pytest plugin in the scratch label) and
-their own tests left out, the suite gives 1499 passed, 7 skipped, and all 19 figure modules
-import. What still imports them is the 16 files of `at_removal.tsv`.
+Done 2026-12-08 on Bobby's yes (their 0347c71), after the callers below were moved off
+them. Removed: 15 painter modules (every module of `lib/figures/painters/` but
+`__init__.py` and `schematic.py`), `lib/figures/layouts/` (2 files), and their tests (17
+files): 34 files, 4,793 lines with the two descriptions that named them. After it: ruff
+clean, mypy clean on 151 source files, 1510 passed and 7 skipped. The evidence before it:
+with those modules made unimportable (`removal_check/blocker.py`, a pytest plugin in the
+scratch label) and their own tests left out, the suite gave 1499 passed, 7 skipped, and all
+19 figure modules imported. What still imports them: the notebooks' backup copies in
+`_before_*/` and the 10 builder scripts under `notebooks/scratch/`.
 
 ## The callers: their notebooks and Quarto documents (2026-12-08)
 
@@ -570,7 +573,7 @@ For idd-figures:
 
 For Bobby, in their repo:
 
-- The removal above.
+- Closed 2026-12-08: the removal above (their 0347c71).
 - The callers: the port's part is fixed (section above) except `figure_vignette` cell 38,
   which needs Bobby's choice. The calls that were stale before the port (129 at the scan
   of 2026-12-07, in the cells listed per notebook in `notebooks_fix/results.md`) are
