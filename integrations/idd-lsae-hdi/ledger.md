@@ -143,7 +143,8 @@ title cell. All in `lib/layouts/grids.py` now:
 |---|---|---|
 | `facets` | `facet_grid` with `row_order` / `col_order`, `sharex` / `sharey` = `"row"` or `"col"`, `tick_labels="outer"`, `xscale` / `yscale`, `xlabel` / `ylabel` (outer panels only), `panel=(w, h)` inches, `margins_in`, and the bands `title`, `legend`, `colorbar` with `title_h`, `legend_h`, `colorbar_w`, `panel_title_h` | the default order is sorted, so pass the order; `titles=True` for the joined values (None is no titles); panels are named `"{i}_{j}"`, not `"panel:{i}_{j}"`; `legend_handles=` is `legend=`; `mappable=` + `colorbar_label=` is `colorbar=colorbar(mappable, label=...)`; hidden inner tick labels are opt-in (`tick_labels="outer"`) |
 | `facets` with neither `col` nor `row` (one panel under a legend row) | `banded_grid(paint(...), body_size=..., legend=...)` | |
-| `facets(legend_handles="panels")` | not offered: no call in their `src` uses it; handles are built with `style.legend_handles` | |
+| `facets(legend_handles="panels")` | their layout wrapper offers it as `legend="panels"` (their 74b3020, 2026-12-08): 11 notebook calls use it, and an explicit palette pair would list groups that are not drawn. The figure is built twice, the first time to read the panels' labeled marks. idd-figures' own `facet_grid` takes a `(handles, labels)` pair only | |
+| A log axis on one panel of a facet grid (their scatter type's per-panel `logx`) | `facet_grid(xscale=..., yscale=...)` takes a function of the panel that returns that panel's scale, None for linear (abeae4c); their `facets` passes it on (their 62774da) | |
 | `scatter_matrix` | `pair_grid` | the scatters of a row share y here (theirs hid the inner tick labels of axes that were not linked) |
 | `titled` | `banded_grid(body, body_size=..., title=...)` | takes the body's size, not the figure's |
 | `stacked` | `inch_grid(heights, widths, cells)` | rows and columns in inches; an empty band is a row with no cell |

@@ -502,6 +502,52 @@ made unimportable (`removal_check/blocker.py`, a pytest plugin in the scratch la
 their own tests left out, the suite gives 1499 passed, 7 skipped, and all 19 figure modules
 import. What still imports them is the 16 files of `at_removal.tsv`.
 
+## The callers: their notebooks and Quarto documents (2026-12-08)
+
+Each notebook was copied to `_before_20261208/` beside it before its first edit (their
+convention), edited by exact replacement in its code cells (stored outputs untouched), and
+checked by executing a copy top to bottom into the scratch label. `notebooks/` is not
+tracked in their repo; the two Quarto documents are (their 9187437).
+
+Fixed: the port-changed calls in 15 notebooks, one helper module beside them
+(`notebooks/scratch/spec_playground_lib.py`) and 2 Quarto documents. In 2 more notebooks
+(`left_behind`, `first_submission/stats/results_hdi`) only imports of names that were
+removed before the port and that nothing uses were taken out.
+
+| Change in the call | Where it went |
+|---|---|
+| import of `lib.figures.layouts.grids.facets` (55 lines in 16 files) | `lib.figures.layout.facets` |
+| `legend_handles="panels"` (12 calls) | `legend="panels"`, restored in their layout wrapper (74b3020), in 11; an explicit `legend_handles(...)` pair in the one whose marks carry no labels (pies) |
+| `legend_handles=<pair>` | `legend=<pair>` |
+| `"legend": False` | `None` |
+| an in-panel legend with no place (old default `True`, or a dict without `loc`): 12 places named, for 13 calls | the name of the corner matplotlib's automatic placement chose before the port, computed in the run copy with matplotlib's own rule on the drawn figure |
+| `title` in a type's options | the layout's `title=` |
+| `logx` in a type's options | the layout's `xscale="log"`; for one panel of a grid, a function of the panel (abeae4c, their 62774da) |
+| `ls` / `lw` in a reference line | `linestyle` / `linewidth` |
+| `mappable=` / `colorbar_label=`, the types' own `colorbar` option | `colorbar=colorbar(ScalarMappable(norm, cmap), label=...)` on the norm the type is called with |
+| a triangle on a plain Axes with its own bar (the old default) | `projection="ternary"`, `MARGINS_IN`, the bar through the layout; under a figure title, `one_panel(headroom=...)` for the top corner's name |
+
+Runs of the copies, of the 17 edited notebooks and the one that uses the helper module:
+8 run top to bottom with no error; 8 fail only in cells that were stale before the port
+(their list of 2026-12-03) or, in one, on a missing data file; `floor_squeeze_left_behind`
+cannot run (its first cells import names removed before the port), so its one edited call
+is checked by the static scan only; `figure_vignette` has those stale cells and the one
+port-caused cell that is not fixed. That is cell 38, two triangles side by side that each
+had its own color bar on its own range: `facets` gives one bar per figure, so a rewrite
+changes either one panel's colors or the arrangement, and it waits for Bobby. The table
+per notebook is `notebooks_fix/results.md` in the scratch label. The static scan run again
+finds no old-layout import, no boolean legend, no `ls` / `lw` and no `logx` outside the
+backups and the cells that were already stale.
+
+What the static scan of 2026-12-07 could not see, found by running: options inside a
+`lambda` of panel options; options swallowed by a type's `**engine`; a removed default
+(the triangle's own bar and its plain-Axes form, the automatic legend); the helper module
+beside the notebooks. `specs.PRIMARY`, removed before the port, stops 18 notebooks at their
+first cells: the copies were run with `specs.default_spec()` in its place and the
+notebooks keep their line, because which spec a notebook reads is Bobby's.
+
+Not touched: 10 builder scripts under `notebooks/scratch/` that still write the old calls.
+
 ## Open points
 
 For idd-figures:
@@ -517,13 +563,19 @@ For idd-figures:
   is how those marks are made; Bobby has not ruled on it.
 - `bars_panel` with `lo` / `hi` calls `interval_bars` for every hue level, also for a level
   whose ends are all missing: an empty layer, nothing drawn. It could skip the call.
+- Closed 2026-12-08: `facet_grid` takes each panel's scale from a function of the panel
+  (abeae4c), for a grid with one log panel.
 - Closed 2026-12-08: `CHANGES.md` lists what a consumer has to act on when it moves its
   lock. The other consumer repos have not been told of it.
 
 For Bobby, in their repo:
 
 - The removal above.
-- The callers: 81 findings from the port in 17 files, 129 that were stale before it.
+- The callers: the port's part is fixed (section above) except `figure_vignette` cell 38,
+  which needs Bobby's choice. The calls that were stale before the port (129 at the scan
+  of 2026-12-07, in the cells listed per notebook in `notebooks_fix/results.md`) are
+  their session's.
+- The 10 builder scripts under `notebooks/scratch/` still write the old calls.
 - Two oddities of the old triangle kept exactly (under composition.py).
 - Type 12 raises where a unit has no row at some year, and types 12 and 31 where a share is
   missing or negative (`areas_panel`'s contract: a stack with a hole has no defined shape).
