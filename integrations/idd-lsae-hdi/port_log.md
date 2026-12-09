@@ -551,6 +551,91 @@ notebooks keep their line, because which spec a notebook reads is Bobby's.
 
 Not touched: 10 builder scripts under `notebooks/scratch/` that still write the old calls.
 
+## The calls that were stale before the port (2026-12-08)
+
+Their list of 2026-12-03 (`.claude/planning/figure_stale_calls_20261203.tsv` in their repo)
+has 251 rows: calls and imports in the notebooks that their own refactor (their 0e3bcb1 and
+before) had broken before the port began. On Bobby's word of 2026-12-08 the idd-figures
+session rewrote them. 149 rows are in 17 notebooks and are rewritten; 4 are unused imports
+of `maps.choropleth_panel`, removed with the callers above; 20 are in
+`scratch/floor_squeeze_left_behind` and 78 in `.claude/scratch/LeftBehind_compare_smoke.ipynb`,
+both left (below). `notebooks/` is not tracked in their repo, so this step has no commit
+there.
+
+Method, per stale cell: their mapping of old to new (`figure_work_20261203/old_to_new.md`
+on their output node) names the replacement; the removed function's last source (the commit
+before 0e3bcb1) says what the old figure held; the replacement is written in the current
+types under the port's rules (table above); the notebook is backed up in `_before_20261208/`
+and edited by exact replacement in its code cells (stored outputs untouched); a copy is
+executed top to bottom into the scratch label; the stored picture, where the notebook holds
+one, is compared with the new one. Three rules were applied throughout:
+
+- A removed layout function becomes a function in the notebook's import cell that keeps the
+  removed function's arguments and makes its figure from a current type on `facets` /
+  `one_panel`, so the stale call changes only its function's name. Nothing was added to
+  their `src/`: their refactor took the layout functions out of it. The `spec_comparison`
+  notebooks `HDI_compare` and `LE_compare` share the text of these functions
+  (`notebooks_fix/compare_helpers.py` in the scratch label).
+- The old figure's words stay: titles, axis labels, legend names. A title the removed
+  function wrote by default is passed through `title=`. An in-panel legend keeps the old
+  explicit place if it had one; otherwise it is named at the corner matplotlib's automatic
+  placement picks on today's values.
+- No mean and no spec is chosen. `figure_indices(mean=)` gets the mean the cell itself
+  names (`HDI_MEAN`; `GEOMETRIC` where the cell reads `HDI_VARIABLE`; `spec_map.mean` where
+  the frame comes from the data context). A cell that names none is left. Every
+  `specs.PRIMARY` line is left; the copies ran with `specs.default_spec()` in its place.
+
+| Notebook | Rewritten | Run of the copy |
+|---|---|---|
+| `first_submission/HDI_in_2023_A0` | cell 22 (`signed_stack_row` to `facets(signed_stack_panel, col="group")`) | 19 of 19 executed; cell 10 fails (left, below) |
+| `first_submission/HDI_trends_A0` | cell 26 (the same) | 25 of 25, no error |
+| `first_submission/HDI_in_2023_A2` | cells 11 and 12 (maps to `plot_choropleth`), 14 (`strip_rows` to `facets`), 21 (pies), 22 (triangle) | 19 of 19, no error |
+| `first_submission/stats/results_hdi` | cells 9, 11, 12, 21 (`figure_indices(dist)` to a notebook function on the cell's own mean) | 23 of 24; cell 23 fails (left, below) |
+| `first_submission/iHDI_grid` | cell 17 (`plot_country_quadrant` to `one_panel(plot_left_behind)`) | 11 of 11, no error |
+| `vignettes/composition`, `maps`, `aroc`, `aid`, `decomposition` | 2, 3, 6, 7 and 7 cells | 3 of 3, 3 of 3, 7 of 7, 10 of 10, 10 of 10; no error |
+| `vignettes/linked` | 14 figure cells, 4 notebook functions | 15 of 15, no error |
+| `figure_vignette` | cells 2, 20, 21, 25, 26, 30, 34, 51 | 28 of 28; cell 38 fails (the port-caused cell that waits for Bobby) |
+| `spec_comparison/LeftBehind_compare_v2` | cells 0, 13, 14, 16, 17, 24 to 27; 2 notebook functions | 28 of 28, no error |
+| `spec_comparison/HDI_compare` | 14 cells, 6 notebook functions | 29 of 29, no error |
+| `spec_comparison/LE_compare` | 20 cells (one not on their list), 9 notebook functions | 39 of 39, no error |
+| `spec_comparison/iHDI_compare` | 7 cells, 5 notebook functions | the notebook writes through `NotebookOutputs`, so only a copy with the writer replaced by a stub that does nothing was run: 36 of 37 code cells executed, no error; no output label was created |
+| `scratch/spec_maps/explore_spec_maps` | cells 1, 3, 6, 7, 9, 11, 13, 15 (`load_spec_map_data` / `make_map_figures` to `dc.spec_map` and the two `spec_maps` figures) | with its output folder redirected to the scratch label: 9 of 9, no error |
+
+Pictures: the stored pictures of the first-submission notebooks, the vignettes,
+`figure_vignette` and `LE_compare` (all 29) were compared with the new ones.
+`LeftBehind_compare_v2`, `HDI_compare` and `iHDI_compare` hold no stored picture for these
+cells (they were failing when last saved), so their new figures were read against the
+removed functions' sources. `explore_spec_maps` holds pictures of another spec, so only
+its layout could be compared. The table per notebook is `notebooks_fix/results.md`; the
+pictures and before/after sheets are `notebooks_fix/pictures/step7/`.
+
+Where the new figure differs from the old one because the current type draws that way:
+
+- Category maps (`vignettes/linked`): the categories are a segmented bar below the map, and
+  there is no "no data" entry.
+- The left-behind pair's map takes the current default ramp (OrRd) and draws the ocean.
+- Trajectory figures: the path markers are the current type's size; the "level" panels
+  have no equal aspect and no fixed limits.
+- A curve over a scatter is drawn 1.5 wide; some font sizes are the layout's defaults.
+- `HDI_in_2023_A2` cell 22: the triangle has a color bar (the old painter drew none).
+
+Left, each for Bobby:
+
+- Every `specs.PRIMARY` line (which spec a notebook reads).
+- `HDI_in_2023_A0` cell 10: `figure_indices(dist)` names no mean.
+- `figure_vignette` cell 38 (above).
+- `results_hdi` cell 23: `wide_arith_df` is defined in no cell (not a figure call).
+- `inequality_and_loss` cell 41: a data file is missing.
+- `scratch/floor_squeeze_left_behind`: its analysis is stale, not only its figure calls. It
+  uses `IHDI_CLIP_0_1_SPECS`, `specs.CLIP_0_1_SUFFIX`, `lbc.RULER_OF_FORM`, an older
+  `lbc.unit_means_frame` signature and `forms=` grids, none of which is in their `src/`
+  now, and which specs it reads is a choice.
+- The markdown of the vignettes and of `figure_vignette` still describes the old calls.
+- `explore_spec_maps` cells 13 and 15 write into the figure node's working slot, as before
+  the rewrite; they were run only in the copy, with the folder redirected.
+- Not touched: `.claude/scratch/LeftBehind_compare_smoke.ipynb` (their session's scratch
+  copy) and the 10 builder scripts.
+
 ## Open points
 
 For idd-figures:
@@ -575,9 +660,8 @@ For Bobby, in their repo:
 
 - Closed 2026-12-08: the removal above (their 0347c71).
 - The callers: the port's part is fixed (section above) except `figure_vignette` cell 38,
-  which needs Bobby's choice. The calls that were stale before the port (129 at the scan
-  of 2026-12-07, in the cells listed per notebook in `notebooks_fix/results.md`) are
-  their session's.
+  which needs Bobby's choice. The calls that were stale before the port are rewritten in 17
+  notebooks (section above, with the list of what is left for Bobby).
 - The 10 builder scripts under `notebooks/scratch/` still write the old calls.
 - Two oddities of the old triangle kept exactly (under composition.py).
 - Type 12 raises where a unit has no row at some year, and types 12 and 31 where a share is
