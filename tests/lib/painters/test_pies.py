@@ -3,6 +3,7 @@
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
+import pytest
 from matplotlib.colors import to_rgba
 from matplotlib.ticker import AutoLocator
 
@@ -28,14 +29,15 @@ def _extents(collection):
     return [tuple(np.round(p.get_extents().extents, 6) + 0.0) for p in collection.get_paths()]
 
 
-def test_each_row_is_a_wedge_from_its_start_over_its_sweep_and_the_axes_is_returned():
-    rows = pd.DataFrame(
+def test_each_row_is_a_wedge_from_its_start_to_its_end_and_the_axes_is_returned():
+    rows = pd.DataFrame(  # no helper: the caller's own angles and marker sizes
         {
             "slot": [0.0, 0.0, 0.0],
             "part": ["a", "b", "c"],
             "start": [90.0, 0.0, -90.0],
+            "end": [0.0, -90.0, -270.0],
             "sweep": [90.0, 90.0, 180.0],
-            "size": [1.0, 0.5, 1.0],
+            "wedge_s": [400.0, 100.0, 400.0],
         }
     )
     fig, ax = plt.subplots()
@@ -48,7 +50,7 @@ def test_each_row_is_a_wedge_from_its_start_over_its_sweep_and_the_axes_is_retur
         (-1.0, -1.0, 0.0, 1.0),
     ]
     assert wedges.get_offsets().tolist() == [[0.0, 0.0]] * 3
-    assert wedges.get_sizes().tolist() == [400.0, 100.0, 400.0]  # max_radius 20 points, squared
+    assert wedges.get_sizes().tolist() == [400.0, 100.0, 400.0]  # the sizes in the rows
     assert [tuple(c) for c in wedges.get_facecolor()] == [to_rgba(_COLORS[k]) for k in "abc"]
     assert tuple(wedges.get_edgecolor()[0]) == to_rgba("white")
     plt.close(fig)
@@ -56,13 +58,32 @@ def test_each_row_is_a_wedge_from_its_start_over_its_sweep_and_the_axes_is_retur
 
 def test_the_angle_and_size_columns_can_be_named():
     rows = pd.DataFrame(
-        {"slot": [0.0], "part": ["a"], "from": [90.0], "over": [180.0], "reach": [0.5]}
+        {
+            "slot": [0.0],
+            "part": ["a"],
+            "from": [90.0],
+            "to": [-90.0],
+            "over": [180.0],
+            "reach": [25.0],
+            "whole": [64.0],
+        }
     )
+    names = {"start": "from", "end": "to", "sweep": "over", "s": "reach", "ring_s": "whole"}
     fig, ax = plt.subplots()
-    pies_panel(ax, rows, start="from", sweep="over", size="reach", max_radius=10.0, **_KW)
-    (wedges,) = ax.collections
+    pies_panel(ax, rows, ring=True, **names, **_KW)
+    rings, wedges = ax.collections
     assert _extents(wedges) == [(0.0, -1.0, 1.0, 1.0)]
     assert wedges.get_sizes().tolist() == [25.0]
+    assert rings.get_sizes().tolist() == [64.0]
+    plt.close(fig)
+
+
+def test_the_painter_takes_sizes_and_no_radius_to_square():
+    wedges = pie_wedges(_FIRST, **_KW)
+    fig, ax = plt.subplots()
+    for removed in ({"max_radius": 10.0}, {"size": "size"}):
+        with pytest.raises(TypeError, match=next(iter(removed))):
+            pies_panel(ax, wedges, **{**_KW, **removed})
     plt.close(fig)
 
 
@@ -70,10 +91,9 @@ def test_the_wedges_are_drawn_in_points_at_the_data_position():
     fig, ax = plt.subplots(figsize=(4, 3), dpi=100)
     pies_panel(
         ax,
-        pie_wedges(_FIRST.assign(height=2.0), y="height", angle="share", **_KW),
+        pie_wedges(_FIRST.assign(height=2.0), y="height", angle="share", max_radius=18.0, **_KW),
         y="height",
         colors=_COLORS,
-        max_radius=18.0,
         linewidth=0,
         **_KW,
     )
@@ -96,9 +116,9 @@ def test_the_wedges_are_drawn_in_points_at_the_data_position():
     plt.close(fig)
 
 
-def test_size_scales_the_full_radius():
+def test_each_wedge_is_as_large_as_its_row_says():
     fig, ax = plt.subplots()
-    pies_panel(ax, pie_wedges(_FIRST, radius="level", **_KW), max_radius=10.0, **_KW)
+    pies_panel(ax, pie_wedges(_FIRST, radius="level", max_radius=10.0, **_KW), **_KW)
     assert ax.collections[0].get_sizes().tolist() == [25.0, 100.0, 6.25]  # radii 5, 10, 2.5
     plt.close(fig)
 
@@ -129,19 +149,21 @@ def test_a_full_sweep_is_a_circle_and_wedges_without_sweep_or_size_are_skipped()
 
 def test_ring_draws_the_full_circle_behind_every_pie():
     fig, ax = plt.subplots()
-    wedges = pie_wedges(_DF, radius="level", **_KW)
-    pies_panel(ax, wedges, max_radius=10.0, ring=True, zorder=3, **_KW)
-    rings, drawn = ax.collections
+    wedges = pie_wedges(_DF, radius="level", max_radius=10.0, **_KW)
+    pies_panel(ax, wedges, ring=True, zorder=3, **_KW)
+    rings, drawn = ax.collections  # the ring first: at the wedges' level it is behind them
     assert rings.get_offsets().tolist() == [[0.0, 0.0], [1.0, 0.0]]
-    assert rings.get_sizes().tolist() == [100.0, 100.0]
+    assert rings.get_sizes().tolist() == [100.0, 100.0]  # full_s, the full radius squared
     assert rings.get_facecolor().size == 0  # an outline only
-    assert rings.get_zorder() == 2.5
+    assert rings.get_zorder() == 3  # the wedges' level: no level is computed from it
     assert drawn.get_zorder() == 3
     plt.close(fig)
 
     fig, ax = plt.subplots()
-    pies_panel(ax, pie_wedges(_DF, **_KW), ring={"facecolor": "0.9", "linestyle": "-"}, **_KW)
+    look = {"facecolor": "0.9", "linestyle": "-", "zorder": 0.5}
+    pies_panel(ax, pie_wedges(_DF, **_KW), ring=look, zorder=3, **_KW)
     assert tuple(ax.collections[0].get_facecolor()[0]) == to_rgba("0.9")
+    assert ax.collections[0].get_zorder() == 0.5  # the ring's own level, when its dict gives one
     plt.close(fig)
 
 

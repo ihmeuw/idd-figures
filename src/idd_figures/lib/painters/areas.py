@@ -17,6 +17,8 @@ sets nothing on the Axes: the axis labels and the x margin are the cell's.
 
 from __future__ import annotations
 
+from itertools import pairwise
+
 import numpy as np
 from matplotlib.collections import PolyCollection
 
@@ -50,16 +52,12 @@ def _value_coloured_bands(ax, bands, *, color_col, color_by, style):
             raise TypeError(msg)
         on_zero = on_zero or _stands_on_zero(bottoms)
         if color_by == "segment":
-            for i in range(len(xs) - 1):
+            corners = zip(xs, bottoms, tops, strict=True)
+            for (x_from, bottom_from, top_from), (x_to, bottom_to, top_to) in pairwise(corners):
                 polygons.append(
-                    [
-                        (xs[i], bottoms[i]),
-                        (xs[i + 1], bottoms[i + 1]),
-                        (xs[i + 1], tops[i + 1]),
-                        (xs[i], tops[i]),
-                    ]
+                    [(x_from, bottom_from), (x_to, bottom_to), (x_to, top_to), (x_from, top_from)]
                 )
-                values.append(tones[i])
+            values.extend(tones[:-1])  # a stretch takes the value at its first x
             continue
         distinct = np.unique(tones[~np.isnan(tones)])
         if len(distinct) > 1:

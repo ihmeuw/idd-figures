@@ -171,10 +171,13 @@ def range_bar_positions(
     the groups' order (their first appearance in ``df`` when None; frames
     placed for one chart are given the same order). ``pair_offset`` is each
     bar's distance from its group's position (None: ``bar_width / 2 + 0.02``).
+    ``bar_width`` is also the length of the tick that marks a bar's mean.
 
     Returns: the rows whose group is in the order and whose pair value is one of
-    ``years``, with ``position``, in drawing order: group by group, the first of
-    ``years`` before the second, otherwise as they were. A group of the order
+    ``years``, with ``position`` and with ``tick_left`` and ``tick_right``, the
+    two ends of the mean's tick (half of ``bar_width`` to either side of the
+    position), in drawing order: group by group, the first of ``years`` before
+    the second, otherwise as they were. A group of the order
     without rows keeps its position, empty. This is what
     :func:`idd_figures.lib.painters.bars.range_bars_panel` draws; the groups'
     names are :func:`idd_figures.lib.helpers.ticks.category_ticks`.
@@ -189,7 +192,12 @@ def range_bar_positions(
     off = bar_width / 2 + 0.02 if pair_offset is None else pair_offset
     position = np.where(pair_at == 0, group_at - off, group_at + off)
     in_order = np.lexsort((pair_at, group_at))  # stable: by group, then by pair value
-    return df[drawn].assign(position=position).iloc[in_order]
+    placed = df[drawn].assign(
+        position=position,
+        tick_left=position - bar_width / 2,
+        tick_right=position + bar_width / 2,
+    )
+    return placed.iloc[in_order]
 
 
 def range_dot_positions(
@@ -216,7 +224,8 @@ def range_dot_positions(
     of the noise as a share of ``bar_width``; ``seed`` fixes the draw.
 
     Returns: the rows :func:`range_bar_positions` returns, in that order, with
-    the noise added to ``position``. This is the ``values_df`` of
+    the noise added to ``position`` (and without the tick's two ends, which
+    belong to a bar). This is the ``values_df`` of
     :func:`idd_figures.lib.painters.bars.range_bars_panel`.
 
     Recommended in: the caller.
@@ -230,6 +239,7 @@ def range_dot_positions(
         bar_width=bar_width,
         pair_offset=pair_offset,
     )
+    dots = dots.drop(columns=["tick_left", "tick_right"])
     rng = np.random.default_rng(seed)
     noise = (rng.random(len(dots)) - 0.5) * bar_width * spread
     return dots.assign(position=dots["position"].to_numpy() + noise)

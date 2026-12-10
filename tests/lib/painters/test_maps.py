@@ -72,6 +72,40 @@ def test_choropleth_fills_and_outlines():
     plt.close(fig)
 
 
+def test_the_boundary_overlay_sits_at_its_own_level():
+    gdf = ed.make_admin_polygons()
+    cmap, norm, _ = binned_colormap(_BINS)
+    fig, ax = _geoax()
+    choropleth_painter(ax, gdf, value_col="value", cmap=cmap, norm=norm, boundary_gdf=gdf)
+    fill, overlay = ax.collections[0], ax.collections[-1]
+    assert (fill.get_zorder(), overlay.get_zorder()) == (2, 3)  # the outlines over the fill
+    plt.close(fig)
+
+    fig, ax = _geoax()
+    choropleth_painter(
+        ax,
+        gdf,
+        value_col="value",
+        cmap=cmap,
+        norm=norm,
+        boundary_gdf=gdf,
+        zorder=5,
+        boundary_zorder=5.5,
+    )
+    fill, overlay = ax.collections[0], ax.collections[-1]
+    assert (fill.get_zorder(), overlay.get_zorder()) == (5, 5.5)
+    plt.close(fig)
+
+    arr, extent = ed.make_raster()
+    fig, ax = _geoax()
+    look = {"extent": extent, "cmap": colormaps["viridis"], "vmin": 0, "vmax": 100}
+    raster_painter(ax, arr, boundary_gdf=gdf, **look)
+    assert (ax.images[0].get_zorder(), ax.collections[-1].get_zorder()) == (2, 3)
+    raster_painter(ax, arr, boundary_gdf=gdf, zorder=6, boundary_zorder=8, **look)
+    assert (ax.images[-1].get_zorder(), ax.collections[-1].get_zorder()) == (6, 8)
+    plt.close(fig)
+
+
 def test_raster_continuous():
     arr, extent = ed.make_raster()
     fig, ax = _geoax()

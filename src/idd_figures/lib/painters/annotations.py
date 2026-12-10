@@ -10,6 +10,10 @@ passes (a median, a threshold, the lines a beeswarm is fitted to from
 :func:`idd_figures.lib.helpers.beeswarm.beeswarm_margins`). Data contract: values
 as arguments, or one row per mark. Axes precondition: none.
 
+Sizes and shifts are passed to matplotlib as given: a cap's ``cap_s`` is the
+marker area ``Axes.scatter`` takes, a text's ``offset`` is the shift in points
+``Axes.annotate`` takes, and a rectangle is given by its four sides.
+
 None of them sets a scale or an aspect. A legend inside the axes needs an
 explicit ``loc``: ``"best"`` is matplotlib's automatic placement, which the house
 rule excludes (DECISIONS 2026-08-02, "No automatic anything").
@@ -41,12 +45,13 @@ _ANCHORS = {
     "upper right": (False, False),
 }
 
-# corner name -> (x, y) of that corner in axes fractions
+# corner name -> ((x, y) of that corner in axes fractions, the default shift in
+# points that puts a text 4 points inside it)
 _CORNERS = {
-    "upper left": (0.0, 1.0),
-    "upper right": (1.0, 1.0),
-    "lower left": (0.0, 0.0),
-    "lower right": (1.0, 0.0),
+    "lower left": ((0.0, 0.0), (4, 4)),
+    "lower right": ((1.0, 0.0), (-4, 4)),
+    "upper left": ((0.0, 1.0), (4, -4)),
+    "upper right": ((1.0, 1.0), (-4, -4)),
 }
 
 
@@ -94,12 +99,13 @@ def reference_lines(
     return ax
 
 
-class _OpenRectangle(Rectangle):
-    """A rectangle whose ``None`` sides sit on the axes' view limits when it is drawn.
+class _SidedRectangle(Rectangle):
+    """A rectangle given by its four sides; a ``None`` side sits on the axes' view limit.
 
-    The open sides are read at draw time, not when the painter runs, so the
-    rectangle stays right when a later painter call, a shared axis or the caller
-    moves the limits.
+    ``Rectangle`` takes a corner, a width and a height; this one takes the sides
+    as the caller wrote them, so nothing is computed from them. The open sides
+    are read at draw time, not when the painter runs, so the rectangle stays
+    right when a later painter call, a shared axis or the caller moves the limits.
     """
 
     def __init__(self, x_sides, y_sides, **kwargs):
@@ -109,17 +115,24 @@ class _OpenRectangle(Rectangle):
 
     def get_bbox(self):
         axes = self.axes
-        if axes is None:  # not on an Axes: there are no view limits to read
+        if axes is None:  # not on an Axes: there are no view limits or units to read
             return super().get_bbox()
-        x_low, x_high = sorted(axes.get_xlim())
-        y_low, y_high = sorted(axes.get_ylim())
-        x0, x1 = self._x_sides
-        y0, y1 = self._y_sides
-        return Bbox.from_extents(
-            x_low if x0 is None else x0,
-            y_low if y0 is None else y0,
-            x_high if x1 is None else x1,
-            y_high if y1 is None else y1,
+        x0, x1 = self._ends(self._x_sides, axes.get_xbound, self.convert_xunits)
+        y0, y1 = self._ends(self._y_sides, axes.get_ybound, self.convert_yunits)
+        return Bbox.from_extents(x0, y0, x1, y1)
+
+    @staticmethod
+    def _ends(sides, view_bound, in_units):
+        """The two sides on one axis: a given side in the axis' units, an open one on the view."""
+        low, high = sides
+        if low is not None and high is not None:
+            return in_units(low), in_units(high)
+        # Read only for an open side: reading the view limits settles a pending
+        # autoscale, which a closed rectangle must still be able to widen.
+        view_low, view_high = view_bound()
+        return (
+            view_low if low is None else in_units(low),
+            view_high if high is None else in_units(high),
         )
 
 
@@ -145,23 +158,27 @@ def shaded_region(
     as any patch does. ``color`` and ``alpha`` fill it; it has no edge and sits
     at ``zorder``, under the marks.
 
-    ``text`` is centred in the rectangle, or sits in its ``anchor`` corner
-    (``"lower left"``, ``"lower right"``, ``"upper left"``, ``"upper right"``), 4
-    points inside; a rectangle with a ``None`` side needs an ``anchor``.
-    ``text_style`` are ``Axes.text`` options over the default (11 points, dark
-    grey, one z-order level over the rectangle).
+    ``text`` is centred in the rectangle as it is drawn (on a log axis that is
+    the middle of the drawn rectangle, not the mean of its two sides), or sits in
+    its ``anchor`` corner (``"lower left"``, ``"lower right"``, ``"upper left"``,
+    ``"upper right"``), 4 points inside; a rectangle with a ``None`` side needs
+    an ``anchor``. ``text_style`` are ``Axes.annotate`` text options over the
+    default (11 points, dark grey, z-order 1: over a rectangle at the default
+    ``zorder``; a rectangle raised over 1 needs the text's ``zorder`` raised with
+    it).
     """
     (x0, x1), (y0, y1) = x, y
     open_sided = None in (x0, x1, y0, y1)
     style = {"facecolor": color, "alpha": alpha, "edgecolor": "none", "zorder": zorder}
+    rectangle = _SidedRectangle((x0, x1), (y0, y1), **style)
     if open_sided:
-        # add_artist, not add_patch: the placeholder bounds must not enter the data limits
-        ax.add_artist(_OpenRectangle((x0, x1), (y0, y1), **style))
+        # add_artist, not add_patch: an open side must not enter the data limits
+        ax.add_artist(rectangle)
     else:
-        ax.add_patch(Rectangle((x0, y0), x1 - x0, y1 - y0, **style))
+        ax.add_patch(rectangle)
     if text is None:
         return ax
-    look = {"fontsize": 11, "color": "0.25", "zorder": zorder + 1, **(text_style or {})}
+    look = {"fontsize": 11, "color": "0.25", "zorder": 1, **(text_style or {})}
     if anchor is None:
         if open_sided:
             msg = (
@@ -169,7 +186,10 @@ def shaded_region(
                 "give 'anchor' for its text"
             )
             raise ValueError(msg)
-        ax.text((x0 + x1) / 2, (y0 + y1) / 2, text, **{"ha": "center", "va": "center", **look})
+        # (0.5, 0.5) of the rectangle: matplotlib places the text at its middle
+        ax.annotate(
+            text, (0.5, 0.5), xycoords=rectangle, **{"ha": "center", "va": "center", **look}
+        )
         return ax
     _shade_corner_text(ax, text, anchor, (x0, x1), (y0, y1), look)
     return ax
@@ -182,7 +202,7 @@ def _shade_corner_text(ax, text, anchor, x_sides, y_sides, text_style):
     text follows the rectangle wherever the limits end up.
     """
     if anchor not in _ANCHORS:
-        msg = f"shaded_region: anchor must be one of {sorted(_ANCHORS)}, got {anchor!r}"
+        msg = f"shaded_region: anchor must be one of {list(_ANCHORS)}, got {anchor!r}"
         raise ValueError(msg)
     left, lower = _ANCHORS[anchor]
     x_side = x_sides[0] if left else x_sides[1]
@@ -219,7 +239,7 @@ def interval_bars(
     linestyle="-",
     alpha=None,
     zorder=1.5,
-    capsize=0,
+    cap_s=0,
 ):
     """Draw each row's interval as a segment through its point and return ``ax``.
 
@@ -228,8 +248,9 @@ def interval_bars(
     the row's ``y``, ``yerr`` from ``lo`` to ``hi`` at the row's ``x``. The point
     need not lie inside its interval, so the pair can also be the two ends of a
     dumbbell. ``where`` names a boolean column; only its true rows get a segment.
-    ``capsize`` ends each segment with a cap reaching that many points to either
-    side (0: no caps). ``color`` is one colour, or with ``hue`` (a column) a dict
+    ``cap_s`` ends each segment with a cap: the area in points squared of the
+    cap's marker, as ``Axes.scatter`` takes it (a cap 6 points long is 36; 0: no
+    caps). ``color`` is one colour, or with ``hue`` (a column) a dict
     keyed by that column's values, so the segments can take the colours of the
     series they belong to.
     """
@@ -248,7 +269,7 @@ def interval_bars(
                 linestyle=linestyle,
                 alpha=alpha,
                 zorder=zorder,
-                capsize=capsize,
+                cap_s=cap_s,
             )
         return ax
     style = {
@@ -258,9 +279,9 @@ def interval_bars(
         "alpha": alpha,
         "zorder": zorder,
     }
-    # A cap is the "|" / "_" marker, 2 * capsize points long, at each end of the segment.
+    # A cap is the "|" / "_" marker at each end of the segment.
     caps = {
-        "s": (2 * capsize) ** 2,
+        "s": cap_s,
         "color": color,
         "linewidths": linewidth,
         "alpha": alpha,
@@ -268,11 +289,11 @@ def interval_bars(
     }
     if xerr is not None:
         ax.hlines(rows[y], rows[xerr[0]], rows[xerr[1]], **style)
-        for end in xerr if capsize else ():
+        for end in xerr if cap_s else ():
             ax.scatter(rows[end], rows[y], marker="|", **caps)
     if yerr is not None:
         ax.vlines(rows[x], rows[yerr[0]], rows[yerr[1]], **style)
-        for end in yerr if capsize else ():
+        for end in yerr if cap_s else ():
             ax.scatter(rows[x], rows[end], marker="_", **caps)
     return ax
 
@@ -303,7 +324,8 @@ def point_labels(
     """
     rows = df if where is None else flagged(df, where)
     rows = rows.dropna(subset=[x, y, text])
-    tones = [color] * len(rows) if hue is None else [per_series(color, key) for key in rows[hue]]
+    keys = [None for _ in range(len(rows))] if hue is None else rows[hue]
+    tones = [color if hue is None else per_series(color, key) for key in keys]
     for x_value, y_value, value, tone in zip(rows[x], rows[y], rows[text], tones, strict=True):
         ax.annotate(
             str(value),
@@ -323,7 +345,7 @@ def corner_text(
     *,
     text,
     corner="upper left",
-    pad=4,
+    offset=None,
     fontsize=7,
     color=None,
     **text_kwargs,
@@ -331,18 +353,20 @@ def corner_text(
     """Write ``text`` in a corner of ``ax`` and return ``ax``.
 
     ``corner`` is ``"upper left"``, ``"upper right"``, ``"lower left"`` or
-    ``"lower right"``; the text sits ``pad`` points inside it, aligned to it.
-    ``text_kwargs`` pass to ``Axes.annotate`` verbatim.
+    ``"lower right"``; the text is aligned to it. ``offset`` is the text's shift
+    from the corner in points, ``(right, up)``; without it the text sits 4 points
+    inside the corner (``(4, -4)`` from the upper left one). ``text_kwargs`` pass
+    to ``Axes.annotate`` verbatim.
     """
     if corner not in _CORNERS:
-        msg = f"corner must be one of {sorted(_CORNERS)}, got {corner!r}"
+        msg = f"corner must be one of {list(_CORNERS)}, got {corner!r}"
         raise ValueError(msg)
-    fx, fy = _CORNERS[corner]
+    (fx, fy), inside = _CORNERS[corner]
     ax.annotate(
         text,
         (fx, fy),
         xycoords="axes fraction",
-        xytext=(pad if fx == 0 else -pad, pad if fy == 0 else -pad),
+        xytext=inside if offset is None else offset,
         textcoords="offset points",
         ha="left" if fx == 0 else "right",
         va="bottom" if fy == 0 else "top",

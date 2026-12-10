@@ -23,6 +23,8 @@ are *layout/caller* concerns set on the axes/figure around the painter.
 
 from __future__ import annotations
 
+from itertools import pairwise
+
 import matplotlib.pyplot as plt
 import numpy as np
 from matplotlib.collections import LineCollection
@@ -46,7 +48,7 @@ def _refuse_with_color_col(options):
     Options that need a line of their own, or that give a colour, cannot hold
     then; setting one raises instead of being dropped.
     """
-    given = sorted(name for name, value in options.items() if value)
+    given = [name for name, value in options.items() if value]
     if given:
         msg = (
             f"color_col draws the series as one value-coloured collection; {given} "
@@ -64,14 +66,17 @@ def _value_coloured_lines(ax, series, *, x, value, color_col, color_by, style):
         if isinstance(style[name], dict):
             msg = f"with color_col, {name} is one value: the series are one collection"
             raise TypeError(msg)
-    segments, values, widths, dashes = [], [], [], []
+    segments: list = []
+    values: list = []
+    widths: list = []
+    dashes: list = []
     for key, g in series:
         points = np.column_stack(
             [g[x].to_numpy(dtype="float64"), g[value].to_numpy(dtype="float64")]
         )
         tones = g[color_col].to_numpy(dtype="float64")
         if color_by == "segment":
-            pieces = [points[k : k + 2] for k in range(len(points) - 1)]
+            pieces = [np.asarray(pair) for pair in pairwise(points)]  # each point to the next
             piece_values = tones[:-1]
         else:
             distinct = np.unique(tones[~np.isnan(tones)])
@@ -85,8 +90,8 @@ def _value_coloured_lines(ax, series, *, x, value, color_col, color_by, style):
             piece_values = distinct if len(distinct) else [np.nan]
         segments.extend(pieces)
         values.extend(piece_values)
-        widths.extend([per_series(style["lw"], key)] * len(pieces))
-        dashes.extend([per_series(style["linestyle"], key) or "-"] * len(pieces))
+        widths.extend(per_series(style["lw"], key) for _ in pieces)
+        dashes.extend(per_series(style["linestyle"], key) or "-" for _ in pieces)
     collection = LineCollection(
         segments,
         cmap=style["cmap"],
@@ -123,6 +128,7 @@ def lines_panel(
     band_alpha=0.22,
     drawstyle=None,
     zorder=None,
+    band_zorder=None,
     color_col=None,
     cmap="viridis",
     norm=None,
@@ -137,10 +143,14 @@ def lines_panel(
 
     Per-mark appearance knobs — ``colors``, ``lw``, ``linestyle``, ``alpha``,
     ``marker``, ``markersize``, ``band_color``, ``band_alpha``, ``drawstyle``,
-    ``zorder`` — each accept either a single value (applied to every series) or
+    ``zorder``, ``band_zorder`` — each accept either a single value (applied to every series) or
     a dict keyed by hue value. ``band_color`` defaults to the line colour.
     ``drawstyle`` is matplotlib's (``"steps-post"`` for a step line; the band
-    steps with it). A series' band sits one z-order level under its line.
+    steps with it). Every band is drawn before the first line: without a
+    ``zorder`` a band sits under the lines (matplotlib's levels for a filled area
+    and for a line), and with one it takes its line's level and stays under the
+    lines of that level by being drawn first. ``band_zorder`` gives a band a
+    level of its own.
 
     The points of a series are joined in the rows' order: the painter does not
     sort. Rows that are not in the order of ``x`` are put in it by the caller
@@ -160,12 +170,12 @@ def lines_panel(
     if color_col is not None:
         _refuse_with_color_col(
             {
-                "lo/hi band": show_ci and lo and hi,
                 "colors": colors,
+                "drawstyle": drawstyle,
                 "labels": labels,
+                "lo/hi band": show_ci and lo and hi,
                 "marker": marker,
                 "markersize": markersize,
-                "drawstyle": drawstyle,
             }
         )
     colors = colors if colors is not None else {}
@@ -196,26 +206,34 @@ def lines_panel(
         )
         series = []
 
+    # A z-order is passed only when one is given: zorder=None is NOT matplotlib's
+    # default for a band (fill_between(zorder=None) draws it at 0, the default is 1).
+    levels: dict = {}
+    band_levels: dict = {}
+    for s, _ in series:
+        given = per_series(zorder, s)
+        levels[s] = {} if given is None else {"zorder": given}
+        under = per_series(band_zorder, s)
+        band_levels[s] = levels[s] if under is None else {"zorder": under}
+
+    # The bands first, then the lines: a band given its line's z-order is under the
+    # lines because it was drawn before them.
     for s, g in series:
-        color = per_series(colors, s)
-        lab = labels.get(s, s) if isinstance(labels, dict) else labels
-        line_zorder = per_series(zorder, s)
-        style = per_series(drawstyle, s)
-        # A z-order is passed only when one is given: zorder=None is NOT matplotlib's
-        # default for a band (fill_between(zorder=None) draws it at 0, the default is 1).
-        line_level = {} if line_zorder is None else {"zorder": line_zorder}
-        band_level = {} if line_zorder is None else {"zorder": line_zorder - 1}
         if show_ci and lo and hi and g[lo].notna().any():
             ax.fill_between(
                 g[x],
                 g[lo],
                 g[hi],
-                color=per_series(band_color, s) or color,
+                color=per_series(band_color, s) or per_series(colors, s),
                 alpha=per_series(band_alpha, s),
                 lw=0,
-                step=_band_step(style),
-                **band_level,
+                step=_band_step(per_series(drawstyle, s)),
+                **band_levels[s],
             )
+    for s, g in series:
+        color = per_series(colors, s)
+        lab = labels.get(s, s) if isinstance(labels, dict) else labels
+        style = per_series(drawstyle, s)
         ax.plot(
             g[x],
             g[value],
@@ -227,7 +245,7 @@ def lines_panel(
             markersize=per_series(markersize, s),
             drawstyle=style or "default",
             label=lab,
-            **line_level,
+            **levels[s],
         )
     return ax
 

@@ -37,6 +37,8 @@ def trajectory_panel(
     end_markers=("v", "^"),
     edgecolors="k",
     zorder=2,
+    marker_zorder=3,
+    end_zorder=4,
     alpha=None,
     marker_where=None,
     end_col=None,
@@ -54,6 +56,10 @@ def trajectory_panel(
     the rows when None; a group not listed is not drawn). That is also the order
     of the legend entries. ``end_markers`` are the (first, last) markers placed
     at the path ends; ``None`` draws none.
+
+    The line sits at ``zorder``, the markers along it at ``marker_zorder`` and
+    the end markers at ``end_zorder`` (2, 3 and 4: each over the one before); a
+    path raised with ``zorder`` needs the other two raised with it.
 
     ``alpha`` is the opacity of the line and of the markers along it.
     ``marker_s=None`` draws no marker along the path, and ``marker_where`` names
@@ -88,7 +94,7 @@ def trajectory_panel(
                 color=c,
                 edgecolors=edgecolors,
                 alpha=alpha,
-                zorder=zorder + 1,
+                zorder=marker_zorder,
             )
         if end_markers and len(g):
             if end_col is None:
@@ -101,7 +107,7 @@ def trajectory_panel(
                     if hollow
                     else {"color": c, "edgecolors": edgecolors}
                 )
-                ax.scatter(pt[x], pt[y], s=end_s, marker=mk, zorder=zorder + 2, **face)
+                ax.scatter(pt[x], pt[y], s=end_s, marker=mk, zorder=end_zorder, **face)
 
     if group is None:
         _draw(df, color, None)

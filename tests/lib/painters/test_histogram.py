@@ -64,8 +64,26 @@ def test_fill_outline_and_label_options():
     assert not outline.get_fill()
     assert outline.get_edgecolor() == to_rgba("black")
     assert outline.get_linewidth() == 2.0
-    assert outline.get_zorder() == 4
+    assert outline.get_zorder() == 2  # outline_zorder's default: no level is computed from zorder
     assert ax.get_legend_handles_labels()[1] == ["sample"]  # one entry, on the filled shape
+    plt.close(fig)
+
+
+def test_the_outline_sits_at_its_own_level():
+    fig, ax = plt.subplots()
+    histogram_panel(ax, _BINS, outline="black")
+    filled, outline = _shapes(ax)
+    assert (filled.get_zorder(), outline.get_zorder()) == (1, 2)  # the outline over the fill
+    plt.close(fig)
+    fig, ax = plt.subplots()
+    histogram_panel(ax, _BINS, outline="black", zorder=3, outline_zorder=3.5)
+    filled, outline = _shapes(ax)
+    assert (filled.get_zorder(), outline.get_zorder()) == (3, 3.5)
+    plt.close(fig)
+    fig, ax = plt.subplots()
+    histogram_panel(ax, _BINS, fill=False, outline_zorder=6)
+    (outline,) = _shapes(ax)
+    assert outline.get_zorder() == 6
     plt.close(fig)
 
 

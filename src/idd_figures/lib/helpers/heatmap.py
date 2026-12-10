@@ -32,9 +32,15 @@ def _one_table(rows, *, x, y, x_order, y_order):
         raise ValueError(msg)
     grid = pd.MultiIndex.from_product([index, columns], names=[y, x])
     cells = rows[listed].set_index([y, x]).reindex(grid).reset_index()[list(rows.columns)]
+    column = np.tile(np.arange(len(columns)), len(index))
+    row = np.repeat(np.arange(len(index) - 1, -1, -1), len(columns))
     return cells.assign(
-        column=np.tile(np.arange(len(columns)), len(index)),
-        row=np.repeat(np.arange(len(index) - 1, -1, -1), len(columns)),
+        column=column,
+        row=row,
+        left=column - 0.5,
+        right=column + 0.5,
+        bottom=row - 0.5,
+        top=row + 0.5,
     )
 
 
@@ -55,8 +61,10 @@ def heatmap_cells(df, *, x, y, x_order=None, y_order=None, by=None):
     facet), each with its own columns and rows when the orders are None.
 
     Returns: one row per cell of each table, row by row from the top and column
-    by column from the left, with ``column`` and ``row``, its whole-number
-    positions on the x and the y axis. This is what
+    by column from the left, with ``column`` and ``row``, the whole-number
+    positions of its centre on the x and the y axis, and ``left``, ``right``,
+    ``bottom`` and ``top``, its four edges (half a unit to either side of the
+    centre). This is what
     :func:`idd_figures.lib.painters.heatmap.heatmap_panel` draws; the names at
     those positions are :func:`idd_figures.lib.helpers.ticks.category_ticks`
     (with ``reverse=True`` for the rows).
@@ -72,7 +80,7 @@ def heatmap_cells(df, *, x, y, x_order=None, y_order=None, by=None):
         table = _one_table(rows, **options)
         tables.append(table.assign(**dict(zip(keys, key, strict=True))))  # the added cells too
     if not tables:
-        return df.assign(column=np.zeros(0, dtype=int), row=np.zeros(0, dtype=int))
+        return _one_table(df, **options)  # no rows: the added columns, empty
     return pd.concat(tables, ignore_index=True)
 
 

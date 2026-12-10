@@ -173,6 +173,19 @@ def test_each_group_has_a_position_and_its_two_bars_sit_to_either_side():
     assert "position" not in _STATS.columns
 
 
+def test_each_bar_has_the_two_ends_of_its_mean_tick_half_a_width_to_either_side():
+    bars = range_bar_positions(_STATS, **_PLACE)  # the default width: 0.38
+    assert bars["tick_left"].tolist() == pytest.approx([-0.40, 0.02, 0.60, 1.02])
+    assert bars["tick_right"].tolist() == pytest.approx([-0.02, 0.40, 0.98, 1.40])
+    wide = range_bar_positions(_STATS, bar_width=0.2, pair_offset=0.25, **_PLACE)
+    assert wide["tick_left"].tolist() == pytest.approx([-0.35, 0.15, 0.65, 1.15])
+    assert wide["tick_right"].tolist() == pytest.approx([-0.15, 0.35, 0.85, 1.35])
+    # a dot has a position only: the tick belongs to the bar
+    dots = range_dot_positions(_VALUES, **_PLACE)
+    assert "position" in dots.columns
+    assert not {"tick_left", "tick_right"} & set(dots.columns)
+
+
 def test_pair_offset_and_bar_width_set_the_distance_from_the_groups_position():
     assert range_bar_positions(_STATS, pair_offset=0.1, **_PLACE)["position"].tolist() == (
         pytest.approx([-0.1, 0.1, 0.9, 1.1])

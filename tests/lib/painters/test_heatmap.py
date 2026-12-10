@@ -23,44 +23,63 @@ _DF = pd.DataFrame(
 _CELLS = heatmap_cells(_DF, x="other", y="spec")
 
 
-def _matrix(ax):
-    """The drawn values with the top row first (the mesh holds the bottom row first)."""
-    mesh = ax.collections[0]
-    return np.ma.filled(mesh.get_array().astype(float), np.nan).reshape(
-        mesh.get_coordinates().shape[0] - 1, -1
-    )[::-1]
+def _drawn(ax):
+    """Every drawn cell: its (left, right, bottom, top) and its value (nan when it is empty)."""
+    cells = ax.collections[0]
+    values = np.ma.filled(cells.get_array().astype(float), np.nan)
+    boxes = [path.get_extents().extents.tolist() for path in cells.get_paths()]  # x0, y0, x1, y1
+    return {(x0, x1, y0, y1): value for (x0, y0, x1, y1), value in zip(boxes, values, strict=True)}
 
 
-def test_each_row_is_a_unit_cell_centred_on_its_position():
+def test_each_row_is_the_rectangle_between_its_four_edges():
     fig, ax = plt.subplots()
     assert heatmap_panel(ax, _CELLS, value="agree") is ax
-    matrix = _matrix(ax)
-    assert matrix.shape == (2, 3)
-    assert matrix[0, :2].tolist() == [1.0, 0.1]
-    assert np.isnan(matrix[0, 2])  # a missing value
-    assert matrix[1, 0] == 0.5
-    assert np.isnan(matrix[1, 1])  # the cell the frame had no row for
-    assert matrix[1, 2] == 0.9
+    drawn = _drawn(ax)
+    assert len(drawn) == 6
+    assert drawn[-0.5, 0.5, 0.5, 1.5] == 1.0  # "one", "p": the first row is drawn at y = 1
+    assert drawn[0.5, 1.5, 0.5, 1.5] == 0.1
+    assert np.isnan(drawn[1.5, 2.5, 0.5, 1.5])  # a missing value
+    assert drawn[-0.5, 0.5, -0.5, 0.5] == 0.5
+    assert np.isnan(drawn[0.5, 1.5, -0.5, 0.5])  # the cell the frame had no row for
+    assert drawn[1.5, 2.5, -0.5, 0.5] == 0.9
     assert isinstance(ax.xaxis.get_major_locator(), AutoLocator)  # the painter names no tick
     assert isinstance(ax.yaxis.get_major_locator(), AutoLocator)
-    assert ax.get_xlim() == (-0.5, 2.5)  # the mesh's own extent: the painter sets no limit
-    assert ax.get_ylim() == (-0.5, 1.5)  # the axis is not turned over; "one" is drawn at y = 1
+    assert ax.get_xlim() == (-0.5, 2.5)  # the outermost edges, no margin; no limit is set
+    assert ax.get_ylim() == (-0.5, 1.5)  # the axis is not turned over
     assert not ax.texts
+    fig.canvas.draw()
+    faces = ax.collections[0].get_facecolor()
+    assert faces[2][3] == 0  # an empty cell is not coloured
+    assert faces[0][3] == 1
     plt.close(fig)
 
 
 def test_the_painter_places_nothing():
-    placed = pd.DataFrame({"at_x": [5, 6, 6], "at_y": [2, 2, 4], "agree": [0.1, 0.2, 0.3]})
+    placed = pd.DataFrame(  # the caller's own cells, of any size
+        {
+            "x0": [5.0, 6.0, 6.0],
+            "x1": [6.0, 8.0, 7.0],
+            "y0": [2.0, 2.0, 4.0],
+            "y1": [3.0, 3.0, 4.5],
+            "cx": [5.5, 7.0, 6.5],
+            "cy": [2.5, 2.5, 4.25],
+            "agree": [0.1, 0.2, 0.3],
+        }
+    )
+    sides = ("x0", "x1", "y0", "y1")
     fig, ax = plt.subplots()
-    heatmap_panel(ax, placed, x="at_x", y="at_y", value="agree")
-    assert ax.get_xlim() == (4.5, 6.5)  # the cells are where the rows say
-    assert ax.get_ylim() == (1.5, 4.5)
-    matrix = _matrix(ax)
-    assert matrix[0].tolist()[1] == 0.3  # y = 4 is the top row
-    assert np.isnan(matrix[1]).all()  # no row at y = 3
-    assert matrix[2].tolist() == [0.1, 0.2]
-    with pytest.raises(ValueError, match="whole-number positions"):
-        heatmap_panel(ax, _DF, x="other", y="spec", value="agree")  # categories, not positions
+    heatmap_panel(ax, placed, value="agree", edges=sides, x="cx", y="cy", fmt="{:.1f}")
+    assert _drawn(ax) == {  # the cells are where the rows say
+        (5.0, 6.0, 2.0, 3.0): 0.1,
+        (6.0, 8.0, 2.0, 3.0): 0.2,
+        (6.0, 7.0, 4.0, 4.5): 0.3,
+    }
+    assert ax.get_xlim() == (5.0, 8.0)
+    assert ax.get_ylim() == (2.0, 4.5)
+    assert [t.get_position() for t in ax.texts] == [(5.5, 2.5), (7.0, 2.5), (6.5, 4.25)]
+    edges = r"no column \['left', 'right', 'bottom', 'top'\] for the cells' edges"
+    with pytest.raises(ValueError, match=edges):
+        heatmap_panel(ax, _DF, value="agree")  # a table that was not given its cells
     removed = {"x_order": ["r", "p"]}
     with pytest.raises(TypeError, match="x_order"):
         heatmap_panel(ax, _CELLS, value="agree", **removed)
@@ -73,12 +92,23 @@ def test_the_orders_given_to_the_helper_arrange_the_cells():
     )
     fig, ax = plt.subplots()
     heatmap_panel(ax, cells, value="agree")
-    matrix = _matrix(ax)
-    assert matrix.shape == (3, 2)
-    assert matrix[0].tolist() == [0.9, 0.5]
-    assert np.isnan(matrix[1, 0])
-    assert matrix[1, 1] == 1.0
-    assert np.isnan(matrix[2]).all()  # "three" has no rows and keeps its place
+    drawn = _drawn(ax)
+    assert len(drawn) == 6
+    assert drawn[-0.5, 0.5, 1.5, 2.5] == 0.9  # "two", "r": the first listed row, on top
+    assert drawn[0.5, 1.5, 1.5, 2.5] == 0.5
+    assert np.isnan(drawn[-0.5, 0.5, 0.5, 1.5])
+    assert drawn[0.5, 1.5, 0.5, 1.5] == 1.0
+    # "three" has no rows and keeps its place
+    assert np.isnan(drawn[-0.5, 0.5, -0.5, 0.5])
+    assert np.isnan(drawn[0.5, 1.5, -0.5, 0.5])
+    plt.close(fig)
+
+
+def test_a_norm_without_limits_takes_the_values_range_on_the_call():
+    norm = Normalize()
+    fig, ax = plt.subplots()
+    heatmap_panel(ax, _CELLS, value="agree", norm=norm)
+    assert (norm.vmin, norm.vmax) == (0.1, 1.0)  # ready for a colour bar built from it next
     plt.close(fig)
 
 
@@ -171,9 +201,9 @@ def test_the_axes_shape_is_left_alone():
     plt.close(fig)
 
 
-def test_two_rows_at_one_position_raise():
+def test_two_rows_for_one_cell_raise():
     fig, ax = plt.subplots()
-    with pytest.raises(ValueError, match="more than one row at a position"):
+    with pytest.raises(ValueError, match="more than one row for a cell"):
         heatmap_panel(ax, pd.concat([_CELLS, _CELLS.iloc[[0]]]), value="agree")
     plt.close(fig)
 

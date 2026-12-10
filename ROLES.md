@@ -22,26 +22,44 @@ positions of a beeswarm's dots). A helper returns values and draws nothing.
 > A painter is handed an existing Axes and rows of data. It adds marks to that Axes and
 > returns.
 
-This is the one hard rule on this page (ruling of 2026-12-10). Every position, length,
-size, angle, count and order that a mark shows is in the rows and arguments the painter is
-handed, and so is a color that has to be computed (the tone of a text against its cell).
-The math is done before the painter is called, with a helper.
+This is the one hard rule on this page (rulings of 2026-12-10: a painter does no math, and
+arithmetic is math). Every position, length, size, angle, count, order and z-order level
+that a mark shows is in the rows and arguments the painter is handed, in the form the
+matplotlib call takes, and so is a color that has to be computed (the tone of a text
+against its cell). The math is done before the painter is called, with a helper.
+
+A painter's code holds no arithmetic: no `+`, `-`, `*`, `/` or `**`, and no call that
+reduces or reorders numbers (a sum, a mean, a minimum, a rounding, a sort).
+`tests/lib/painters/test_no_arithmetic.py` reads the painters' source and fails on one.
 
 What a painter does with what it is handed:
 
-- It passes the values to matplotlib in the form the call takes: the two ends of an
-  interval to `vlines`; a wedge's start and sweep as the two angles of its path; one row
-  per cell as the matrix and the cell edges `pcolormesh` takes; an arrow's two ends as the
-  tail and step `quiver` takes; a mean tick `bar_width` wide, centred on its bar's
-  position; a pie's size, a share of `max_radius`, in points; a value as a color through
-  the `cmap` and `norm` it is given.
+- It passes the values to matplotlib as given: the two ends of an interval to `vlines`; a
+  wedge's two angles as its path and its size as the marker size; a cell's four edges as
+  the corners of its rectangle; an arrow's tail and step to `quiver`; the two ends of a
+  mean tick to `hlines`; a value as a color through the `cmap` and `norm` it is given.
 - It selects rows and looks up style: the rows of one series, the rows a boolean column
   marks, a series' color in `colors`.
-- It refuses rows that break its data contract: a histogram's bins that do not adjoin,
-  arrows whose shares are off the Axes' scale.
+- It compares, to refuse rows that break its data contract: a histogram's bins that do not
+  adjoin, two rows for one cell of a table.
 
-That list is where the line is drawn at present. A computation that is not plainly one of
-the three goes to a helper.
+What follows for the values a painter is handed:
+
+- A size is the size matplotlib draws. A marker's is in points squared: `pie_wedges`
+  returns `wedge_s` and `full_s`, and the cap of an interval is `cap_s`.
+- A shift is the shift matplotlib takes: `corner_text(offset=(4, -4))` is 4 points right
+  and 4 down, written by the caller (each corner has a default that puts the text inside).
+- Where one mark of a painter sits over another, each has its own level argument whose
+  default puts it there (`histogram_panel(zorder=1, outline_zorder=2)`,
+  `trajectory_panel(zorder=2, marker_zorder=3, end_zorder=4)`), or the painter draws the
+  lower one first at the same level (a line's band, a pie's ring, a bar's interval). No
+  level is computed from another: a mark raised with `zorder` does not take the others up
+  with it.
+- A check that needs arithmetic is the helper's: whether an arrow's shares are on the
+  Axes' scale is seen to by `arrow_steps`, which scales them.
+
+The `plot_*` figure functions that live in the painter modules (`plot_lines`,
+`plot_range_bars`, `plot_trajectory`, `plot_scatter`) are callers: they run the helpers.
 
 ## The recommendation: who does the rest
 
@@ -208,16 +226,16 @@ Modules are under `idd_figures.lib.painters`.
 | `trajectory.trajectory_panel` | the order of each path's points, when the rows are not in it | `helpers.order.sort_within` (caller) | one row per point of a path, in path order: two positions; optionally the path's group and a column that marks the two ends | none |
 | `histogram.histogram_panel` | the bin counts | `helpers.histogram.histogram_bins` (caller) | one row per bin: left edge, right edge, height; bins in order and adjoining | none |
 | `polygons.polygons_panel` | none of its own. For a hexbin: the hexagons and their counts | `helpers.hexbin.hexbin_bins` (caller) | one row per vertex: two positions and the polygon it belongs to; optionally one value per polygon | each axis on the scale the vertices were computed for |
-| `pies.pies_panel` | each wedge's start angle, sweep and size | `helpers.pies.pie_wedges` (caller) | one row per wedge: the pie's position, the wedge's part, start, sweep, size | limits that hold the pies (their extent in points is not part of the data limits) |
-| `heatmap.heatmap_panel` | each cell's place; the tone of a text written on a cell | `helpers.heatmap.heatmap_cells`, `helpers.heatmap.text_tones` (caller); `helpers.ticks.category_ticks` for the names (caller) | one row per cell: a whole-number position on each axis, its value; optionally its text's color | none |
+| `pies.pies_panel` | each wedge's two angles, its sweep and its size in points squared | `helpers.pies.pie_wedges` (caller) | one row per wedge: the pie's position, the wedge's part, `start`, `end`, `sweep`, `wedge_s`; for a ring, `full_s` | limits that hold the pies (their extent in points is not part of the data limits) |
+| `heatmap.heatmap_panel` | each cell's four edges and its centre; the tone of a text written on a cell | `helpers.heatmap.heatmap_cells`, `helpers.heatmap.text_tones` (caller); `helpers.ticks.category_ticks` for the names (caller) | one row per cell: `left`, `right`, `bottom`, `top`, its value; for a text, its centre and optionally the text's color | none |
 | `bars.bars_panel` | each bar's position, start and width | `helpers.bars.bar_positions` (caller); `helpers.ticks.category_ticks` for the names (caller) | one row per bar: value, position, start, width; optionally series and the two ends of an interval | none |
-| `bars.range_bars_panel` | the statistics (the caller's own); each bar's position beside its group's tick; the noise on the unit dots | `helpers.bars.range_bar_positions`, `helpers.bars.range_dot_positions` (caller); `helpers.ticks.category_ticks` for the names (caller) | one row per group and pair value: position, lo, hi, med, mean; optionally the unit values, with their positions, in a second frame | none |
+| `bars.range_bars_panel` | the statistics (the caller's own); each bar's position beside its group's tick and the two ends of its mean tick; the noise on the unit dots | `helpers.bars.range_bar_positions`, `helpers.bars.range_dot_positions` (caller); `helpers.ticks.category_ticks` for the names (caller) | one row per group and pair value: position, `tick_left`, `tick_right`, lo, hi, med, mean; optionally the unit values, with their positions, in a second frame | none |
 | `areas.areas_panel` | where each band starts and ends | `helpers.areas.stack_bands` (caller) | one row per series and x: bottom, top | none |
 | `composition.composition_panel` | none | | one row per point: three shares and a value to color by | a ternary Axes (`projection="ternary"`); the corners' names are the cell's `axes=layouts.composition.corner_labels(top, left, right)` |
-| `composition.composition_arrows_panel` | both ends of each arrow on the Axes' scale | `helpers.composition.scale_shares` (caller) | one row per arrow: three shares at the tail, three at the head, each three summing to the Axes' `ternary_sum` | a ternary Axes |
+| `composition.composition_arrows_panel` | both ends of each arrow on the Axes' scale, and the step from its tail to its head | `helpers.composition.arrow_steps` (caller) | one row per arrow: three shares at the tail, summing to the Axes' `ternary_sum`, and the three parts of the step | a ternary Axes |
 | `maps.map_cell_painter` and the four it calls (`basemap_painter`, `choropleth_painter`, `raster_painter`, `disputed_boundary_painter`) | the classes of a binned map: each value's bin, the bins' colors and labels; the disputed lines cut to the extent | `bins.clip_to_bins`, `bins.map_bin_labels`, `colors.binned_colormap`, `helpers.maps.clip_to_extent` (caller; `map_cell` runs the last) | prepared GeoDataFrames or a 2-D array | a cartopy GeoAxes with its extent and aspect set (`layouts.maps.map_axes_calls(extent)`; a cell built with `layouts.maps.map_cell` has them) |
 | `legend.bin_legend_panel` | the bins' colors and labels; each swatch's rectangle and its label's place | `colors.binned_colormap`, `bins.map_bin_labels`, `helpers.legend.bin_swatches` (caller) | one row per swatch: left, bottom, width, height, color; optionally label, label_x, label_y | an Axes of its own with the frame and ticks off (the cell's `axes=[axes_call("axis", "off")]`; `layouts.grids.bin_legend_cell` attaches it) |
-| `annotations.reference_lines`, `shaded_region`, `interval_bars`, `point_labels`, `corner_text`, `axes_legend` | none: the positions and texts are the caller's values. For `point_labels` on a ternary Axes: where each point falls on the page | `helpers.beeswarm.beeswarm_margins` for a beeswarm's fitting lines (caller); `helpers.composition.ternary_xy` (cell) | values, or one row per mark | none |
+| `annotations.reference_lines`, `shaded_region`, `interval_bars`, `point_labels`, `corner_text`, `axes_legend` | none: the positions, texts, marker sizes (`cap_s`) and shifts in points (`offset`) are the caller's values. For `point_labels` on a ternary Axes: where each point falls on the page | `helpers.beeswarm.beeswarm_margins` for a beeswarm's fitting lines (caller); `helpers.composition.ternary_xy` (cell) | values, or one row per mark | none |
 
 No painter orders the rows it is given: a line or a path joins its points in the order of
 the rows.
@@ -242,20 +260,21 @@ formats, legend handles), described in their own docstrings.
 |---|---|---|---|---|
 | `helpers.histogram.histogram_bins` | counts a column into bins | rows; the column; bins, weights, density, the axis scale, `by` | one row per bin: `left`, `right`, `height` | caller |
 | `helpers.hexbin.hexbin_bins` | counts rows in hexagonal bins (matplotlib's own binning) | rows; the two columns; gridsize, extent, mincnt, the axes' scales, `by` | one row per vertex: `bin`, the two columns, `count` | caller |
-| `helpers.pies.pie_wedges` | turns each pie's values into angles and sizes | one row per wedge; position, part, angle and radius columns | the rows with `start`, `sweep`, `size` | caller |
+| `helpers.pies.pie_wedges` | turns each pie's values into angles and sizes | one row per wedge; position, part, angle and radius columns; the full radius in points | the rows with `start`, `sweep`, `end`, `size` (the share of the full radius), `wedge_s`, `full_s` (marker sizes) | caller |
 | `helpers.scatter.jitter` | adds seeded uniform noise to columns | rows; `{column: half-width}`; seed | the rows with those columns moved | caller |
 | `helpers.ticks.category_ticks` | pairs positions 0, 1, 2, ... with category names | the names in drawing order; `reverse`; text options | a dict for a cell's `xticks=` / `yticks=` | caller |
 | `helpers.beeswarm.beeswarm_limits` | the limits a beeswarm is placed in | rows; category and value columns; stretch, margin, orientation | `{"xlim": ..., "ylim": ...}` | caller |
 | `helpers.beeswarm.beeswarm_positions` | places a beeswarm's dots without overlap and finds their size | the Axes with its limits set; rows; category and value columns; engine options | the rows with `swarm_x`, `swarm_y`, `swarm_size` | layout (cell), with `on_axes` |
 | `helpers.beeswarm.beeswarm_margins` | the positions of the lines the dots are fitted to | rows; category column; margin | `{"centres": [...], "margins": [...]}` | caller |
 | `helpers.bars.bar_positions` | places each bar of a bar chart in its category's slot, stacked or side by side | one row per bar: category, value; optionally series, a base, the two ends of an interval; the orders, `width`, `offset`, `by` | the rows that are drawn, in drawing order, with `position`, `start`, `width` (and `interval_lo`, `interval_hi`) | caller |
-| `helpers.bars.range_bar_positions` | places each range bar beside its group's tick | one row per group and pair value; the pair values, the group order, the bar width | the rows listed, in drawing order, with `position` | caller |
+| `helpers.bars.range_bar_positions` | places each range bar beside its group's tick | one row per group and pair value; the pair values, the group order, the bar width | the rows listed, in drawing order, with `position`, `tick_left`, `tick_right` | caller |
 | `helpers.bars.range_dot_positions` | the same positions for the unit values, with seeded uniform noise | one row per unit value; the same arguments, `spread`, `seed` | the rows listed, with `position` | caller |
 | `helpers.areas.stack_bands` | stacks the series of an area chart at each x | one row per series and x: a height of zero or more; `hue_order`, `by` | the rows in drawing order, with `bottom`, `top` | caller |
 | `helpers.order.sort_within` | sorts rows by one or more columns inside each group; the groups stay where they first appear | rows; the columns to sort by; the columns that name the group | the rows, reordered | caller |
-| `helpers.heatmap.heatmap_cells` | gives each cell of a table its place, the first row on top | one row per cell: its column, its row; the orders, `by` | one row per cell (an empty cell is added), with `column`, `row` | caller |
+| `helpers.heatmap.heatmap_cells` | gives each cell of a table its place, the first row on top | one row per cell: its column, its row; the orders, `by` | one row per cell (an empty cell is added), with `column`, `row` (its centre) and `left`, `right`, `bottom`, `top` | caller |
 | `helpers.heatmap.text_tones` | chooses a dark or a light text for each cell from the luminance of the cell's color | rows; the value column; the `cmap` and `norm` the painter is given | the rows with `text_color` | caller |
 | `helpers.composition.scale_shares` | scales triples of shares to one sum | rows; one or more triples of columns; the sum | the rows with those columns scaled | caller |
+| `helpers.composition.arrow_steps` | scales the two ends of each arrow to one sum and subtracts the tail from the head | one row per arrow; the tail's and the head's triple of columns; the sum | the rows with both triples scaled and `step_top`, `step_left`, `step_right` | caller |
 | `helpers.composition.ternary_xy` | where each row's three shares fall in the plane of a ternary Axes | the ternary Axes; rows; the three columns | the rows with `x`, `y` | layout (cell), with `on_axes` |
 | `helpers.maps.clip_to_extent` | cuts geometries to a map's extent | a GeoDataFrame; the extent | the GeoDataFrame, cut | caller (`map_cell`, `map_panel` and `map_facet` run it on a `disputed_gdf`) |
 | `helpers.legend.bin_swatches` | lays the swatches of a bin legend across an Axes, each label under its swatch | the bins' colors and labels; spacing and margins as fractions of the Axes | one row per bin: `left`, `bottom`, `width`, `height`, `color`, `label`, `label_x`, `label_y` | caller |

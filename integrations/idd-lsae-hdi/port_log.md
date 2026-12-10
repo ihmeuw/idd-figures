@@ -719,6 +719,24 @@ that is now removed, and fail with a TypeError or a ValueError once their lock m
 Each is the two calls `CHANGES.md` shows (the helper, then the painter). Not done: nothing
 in their repo was changed on 2026-12-10.
 
+Later the same day Bobby ruled that arithmetic is math. idd-figures took the remaining
+arithmetic out of its painters (`CHANGES.md`, section "2026-12-10, second commit"), and a
+test now reads the painters' source for it. For their worktree this adds three calls to
+the table above (found by reading their figure modules; nothing was written there):
+
+| Module | Calls that change in addition |
+|---|---|
+| `levels.py` | `bars_panel(err_style=INTERVAL_ON_BAR)`: `capsize` is `cap_s` (`{"capsize": 2}` is `{"cap_s": 16}`); `pies_panel(max_radius=)`: the radius goes to `pie_wedges` |
+| `composition.py` | `composition_arrows_panel(end=)`: `arrow_steps(frame, start, end)`, then the painter with `start=` (in place of `scale_shares` and `end=`) |
+
+The other changes of the second commit need nothing more from them. `range_bars_panel`
+and `heatmap_panel` read columns their helpers now return (`tick_left`, `tick_right`; the
+four edges), so the two calls of the first table cover them. Their `corner_text` calls
+pass no `pad`, their `shaded_region` text has an `anchor`, and none of their calls passes
+a `zorder` to `trajectory_panel`, to `lines_panel` with a band, or to `histogram_panel`
+with an outline (the pooled layer's is the default 1), so the level arguments leave their
+pictures as they are.
+
 ## Open points
 
 For idd-figures:
@@ -732,7 +750,10 @@ For idd-figures:
   `composition_panel` 6ae2da3, `scatter_panel` d104bd8, `beeswarm_panel` f50d1de).
 - Closed 2026-12-10: no painter computes what it draws. The counts of `histogram_panel`
   and `hexbin_panel` went to helpers on 2026-12-09 and the rest on 2026-12-10 (Bobby's
-  ruling of that day: "a painter does no math" is a hard rule).
+  ruling of that day: "a painter does no math" is a hard rule). The arithmetic that was
+  left in the painters (a tick's two ends, a marker size from a radius, a level one over
+  another) went the same day, after his ruling that arithmetic is math;
+  `tests/lib/painters/test_no_arithmetic.py` keeps it out.
 - `bars_panel` with an interval calls `interval_bars` for every hue level, also for a level
   whose ends are all missing: an empty layer, nothing drawn. It could skip the call.
 - Closed 2026-12-08: `facet_grid` takes each panel's scale from a function of the panel

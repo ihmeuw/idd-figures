@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-__all__ = ["scale_shares", "ternary_xy"]
+__all__ = ["arrow_steps", "scale_shares", "ternary_xy"]
 
 
 def scale_shares(df, *triples, total=1.0):
@@ -18,10 +18,9 @@ def scale_shares(df, *triples, total=1.0):
 
     Returns: a copy of ``df`` with those columns scaled, the other columns and
     the row order as they were. A scatter on a ternary Axes does not need this
-    (the Axes places a point by its shares of the row's sum); the arrows of
-    :func:`idd_figures.lib.painters.composition.composition_arrows_panel` do,
+    (the Axes places a point by its shares of the row's sum); an arrow does,
     because the step from tail to head is only that when both ends are on the
-    Axes' scale.
+    Axes' scale (:func:`arrow_steps` scales them and takes the step).
 
     Recommended in: the caller.
     """
@@ -31,6 +30,31 @@ def scale_shares(df, *triples, total=1.0):
         parts = parts / parts.sum(axis=1, keepdims=True) * total
         scaled.update({name: parts[:, k] for k, name in enumerate(triple)})
     return df.assign(**scaled)
+
+
+def arrow_steps(df, start, end, *, total=1.0, step=("step_top", "step_left", "step_right")):
+    """The rows of arrows between two share points: each tail on scale, and the step to its head.
+
+    Does: scales the two ends of each arrow to ``total`` (:func:`scale_shares`)
+    and subtracts the tail from the head, part by part.
+
+    Takes: ``df``, one row per arrow. ``start`` and ``end`` are the ``(top,
+    left, right)`` column triples of the arrow's tail and head. ``total`` is the
+    sum the ternary Axes puts its points on (its ``ternary_sum``: 1 unless the
+    Axes was made with another). ``step`` names the three columns that are added.
+
+    Returns: a copy of ``df`` with the columns of ``start`` and ``end`` scaled
+    and the three ``step`` columns, the head less the tail. This is what
+    :func:`idd_figures.lib.painters.composition.composition_arrows_panel`
+    draws: an arrow from its tail over its step.
+
+    Recommended in: the caller.
+    """
+    scaled = scale_shares(df, start, end, total=total)
+    tails = scaled[list(start)].to_numpy(dtype="float64")
+    heads = scaled[list(end)].to_numpy(dtype="float64")
+    steps = heads - tails
+    return scaled.assign(**{name: steps[:, k] for k, name in enumerate(step)})
 
 
 def ternary_xy(ax, df, *, components, x="x", y="y"):

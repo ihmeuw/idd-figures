@@ -69,11 +69,35 @@ def test_drawstyle_steps_the_line_and_its_band():
     plt.close(fig)
 
 
-def test_zorder_per_series_puts_each_band_one_level_under_its_line():
+def test_a_band_takes_its_lines_level_and_every_band_is_drawn_before_the_first_line():
     fig, ax = plt.subplots()
     lines_panel(ax, _DF, lo="lo", hi="hi", hue="series", zorder={"a": 5, "b": 3})
     assert [line.get_zorder() for line in ax.lines] == [5, 3]
-    assert [band.get_zorder() for band in ax.collections] == [4, 2]
+    assert [band.get_zorder() for band in ax.collections] == [5, 3]  # no level is computed
+    drawn = ax.get_children()
+    last_band = max(drawn.index(band) for band in ax.collections)
+    assert last_band < min(drawn.index(line) for line in ax.lines)  # so a band is under its line
+    plt.close(fig)
+
+
+def test_band_zorder_gives_a_band_a_level_of_its_own():
+    fig, ax = plt.subplots()
+    lines_panel(ax, _DF, lo="lo", hi="hi", hue="series", zorder=5, band_zorder={"a": 0.5})
+    assert [line.get_zorder() for line in ax.lines] == [5, 5]
+    assert [band.get_zorder() for band in ax.collections] == [0.5, 5]  # b keeps its line's
+    plt.close(fig)
+    fig, ax = plt.subplots()
+    lines_panel(ax, _DF, lo="lo", hi="hi", hue="series", band_zorder=4)
+    assert [line.get_zorder() for line in ax.lines] == [2, 2]  # matplotlib's level for a line
+    assert [band.get_zorder() for band in ax.collections] == [4, 4]
+    plt.close(fig)
+
+
+def test_without_a_zorder_the_bands_and_lines_sit_at_matplotlibs_levels():
+    fig, ax = plt.subplots()
+    lines_panel(ax, _DF, lo="lo", hi="hi", hue="series")
+    assert [band.get_zorder() for band in ax.collections] == [1, 1]
+    assert [line.get_zorder() for line in ax.lines] == [2, 2]
     plt.close(fig)
 
 

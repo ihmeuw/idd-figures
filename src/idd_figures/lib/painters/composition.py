@@ -1,8 +1,8 @@
 """Ternary composition painters (mpltern engine).
 
 ``composition_panel`` draws a scatter of three shares on a ternary axis, coloured
-by a fourth column; ``composition_arrows_panel`` draws an arrow per row between
-two such points (a unit's shares at two times).
+by a fourth column; ``composition_arrows_panel`` draws an arrow per row from one
+such point over a step to another (a unit's shares at two times).
 mpltern is an OPTIONAL dependency, imported lazily; the painter draws on a
 ternary Axes the layout creates (``projection="ternary"``), like a map's
 GeoAxes. The grid is the caller's (``tax.grid``; ``plot_composition`` takes
@@ -24,16 +24,15 @@ the names of the three corners, the grid and the limits are the cell's
 
 Math before they can draw: none for ``composition_panel``. For
 ``composition_arrows_panel``, each end of an arrow scaled to the sum the Axes
-puts its points on: :func:`idd_figures.lib.helpers.composition.scale_shares`,
-recommended in the caller. A text beside the points is
+puts its points on and the step from its tail to its head:
+:func:`idd_figures.lib.helpers.composition.arrow_steps`, recommended in the
+caller. A text beside the points is
 :func:`annotations.point_labels` on the points' place on the Axes' plane, which
 :func:`idd_figures.lib.helpers.composition.ternary_xy` gives (it takes the
 Axes: recommended in the layout's cell, with ``on_axes``).
 """
 
 from __future__ import annotations
-
-import numpy as np
 
 __all__ = ["composition_arrows_panel", "composition_panel"]
 
@@ -102,7 +101,7 @@ def composition_arrows_panel(
     df,
     *,
     start,
-    end,
+    step=("step_top", "step_left", "step_right"),
     color_col=None,
     cmap="viridis",
     norm=None,
@@ -111,15 +110,16 @@ def composition_arrows_panel(
     alpha=0.8,
     zorder=None,
 ):
-    """Draw one arrow per row between two share points on a ternary Axes; return ``tax``.
+    """Draw one arrow per row from a share point over a step, on a ternary Axes; return ``tax``.
 
-    ``start`` and ``end`` are the (top, left, right) column triples of the
-    arrow's tail and head. Both are on the scale the ternary Axes puts its
-    points on: each triple sums to the Axes' ``ternary_sum`` (1 unless the Axes
-    was made with another), which
-    :func:`idd_figures.lib.helpers.composition.scale_shares` sees to; triples on
-    another scale raise, because the arrows would be drawn in the wrong place.
-    ``tax`` must be a ``projection="ternary"`` Axes.
+    ``start`` is the (top, left, right) column triple of the arrow's tail and
+    ``step`` the triple of its step to the head (the head less the tail), which
+    is how matplotlib's ``quiver`` takes an arrow. Both are on the scale the
+    ternary Axes puts its points on (a tail sums to the Axes' ``ternary_sum``, 1
+    unless the Axes was made with another):
+    :func:`idd_figures.lib.helpers.composition.arrow_steps` gives them from the
+    shares at the two ends. They are drawn as handed, so shares on another scale
+    are drawn in the wrong place. ``tax`` must be a ``projection="ternary"`` Axes.
 
     With ``color_col`` the arrows are coloured by that column through ``cmap``
     and ``norm`` (build the colour bar from ``ScalarMappable(norm, cmap)`` on the
@@ -129,18 +129,7 @@ def composition_arrows_panel(
     :func:`composition_panel` in the same cell.
     """
     tails = df[list(start)].to_numpy(dtype="float64")
-    heads = df[list(end)].to_numpy(dtype="float64")
-    # The Axes scales every point to its ternary_sum; the step between two points is
-    # only tail-to-head when both ends are on that scale.
-    for name, ends in (("start", tails), ("end", heads)):
-        if not np.allclose(ends.sum(axis=1), tax.ternary_sum):
-            msg = (
-                f"composition_arrows_panel: the {name} shares do not sum to the Axes' "
-                f"ternary_sum ({tax.ternary_sum}); scale them first with "
-                "helpers.composition.scale_shares(df, start, end)"
-            )
-            raise ValueError(msg)
-    steps = heads - tails  # quiver takes a tail and a step
+    steps = df[list(step)].to_numpy(dtype="float64")
     # angles/scale_units/scale: the arrow runs exactly from its tail to its head
     options = {"angles": "xy", "scale_units": "xy", "scale": 1, "width": width, "alpha": alpha}
     if zorder is not None:

@@ -8,7 +8,7 @@ from matplotlib.colors import Normalize, to_rgba
 
 pytest.importorskip("mpltern")
 
-from idd_figures.lib.helpers.composition import scale_shares, ternary_xy
+from idd_figures.lib.helpers.composition import arrow_steps, scale_shares, ternary_xy
 from idd_figures.lib.painters.annotations import point_labels
 from idd_figures.lib.painters.composition import composition_arrows_panel, composition_panel
 
@@ -172,7 +172,8 @@ _MOVES = pd.DataFrame(
 )
 _ENDS = {"start": ["t0", "l0", "r0"], "end": ["t1", "l1", "r1"]}
 # every triple on the scale the Axes puts its points on (the first tail sums to 10 as given)
-_ON_SCALE = scale_shares(_MOVES, _ENDS["start"], _ENDS["end"])
+_ON_SCALE = arrow_steps(_MOVES, _ENDS["start"], _ENDS["end"])  # the caller's step
+_TAIL = {"start": _ENDS["start"]}  # the painter takes the tail; the step columns have defaults
 
 
 def _projected(tax, shares):
@@ -182,7 +183,7 @@ def _projected(tax, shares):
 
 def test_arrows_run_from_the_start_shares_to_the_end_shares():
     fig, tax = _ternary()
-    assert composition_arrows_panel(tax, _ON_SCALE, **_ENDS) is tax
+    assert composition_arrows_panel(tax, _ON_SCALE, **_TAIL) is tax
     (arrows,) = tax.collections
     tails = _projected(tax, _MOVES[_ENDS["start"]])
     heads = _projected(tax, _MOVES[_ENDS["end"]])
@@ -196,7 +197,7 @@ def test_arrows_run_from_the_start_shares_to_the_end_shares():
 
 def test_arrows_take_one_colour_or_a_value_through_the_given_norm():
     fig, tax = _ternary()
-    composition_arrows_panel(tax, _ON_SCALE, color="red", alpha=1.0, width=0.01, zorder=5, **_ENDS)
+    composition_arrows_panel(tax, _ON_SCALE, color="red", alpha=1.0, width=0.01, zorder=5, **_TAIL)
     arrows = tax.collections[0]
     assert tuple(arrows.get_facecolor()[0]) == to_rgba("red")
     assert (arrows.width, arrows.get_zorder()) == (0.01, 5)
@@ -204,7 +205,7 @@ def test_arrows_take_one_colour_or_a_value_through_the_given_norm():
 
     norm = Normalize(0, 4)
     fig, tax = _ternary()
-    composition_arrows_panel(tax, _ON_SCALE, color_col="v", cmap="magma", norm=norm, **_ENDS)
+    composition_arrows_panel(tax, _ON_SCALE, color_col="v", cmap="magma", norm=norm, **_TAIL)
     arrows = tax.collections[0]
     assert arrows.get_array().tolist() == [1.0, 3.0]
     assert arrows.norm is norm
@@ -216,22 +217,33 @@ def test_the_painters_name_no_corner_and_take_no_labels():
     fig, tax = _ternary()
     tax.set_tlabel("T")  # the cell's
     composition_panel(tax, _DF, **_KW)
-    composition_arrows_panel(tax, _ON_SCALE, **_ENDS)
+    composition_arrows_panel(tax, _ON_SCALE, **_TAIL)
     assert (tax.get_tlabel(), tax.get_llabel(), tax.get_rlabel()) == ("T", "", "")
     with pytest.raises(TypeError, match="labels"):
         composition_panel(tax, _DF, **{**_KW, "labels": ["T", "L", "R"]})
     with pytest.raises(TypeError, match="labels"):
-        composition_arrows_panel(tax, _ON_SCALE, **{**_ENDS, "labels": ["a", "b", "c"]})
+        composition_arrows_panel(tax, _ON_SCALE, **{**_TAIL, "labels": ["a", "b", "c"]})
     plt.close(fig)
 
 
-def test_arrows_off_the_axes_scale_raise_and_the_painter_rescales_nothing():
+def test_the_arrows_are_the_tail_and_the_step_in_the_rows_and_nothing_is_computed():
+    # the step columns are the caller's own, and not the difference of anything in the frame
+    own = _ON_SCALE.assign(dt=[0.1, 0.0], dl=[-0.1, 0.2], dr=[0.0, -0.2])
     fig, tax = _ternary()
-    with pytest.raises(ValueError, match="start shares do not sum to the Axes' ternary_sum"):
-        composition_arrows_panel(tax, _MOVES, **_ENDS)  # the first tail sums to 10
-    heads_off = _ON_SCALE.assign(t1=_ON_SCALE["t1"] * 2)
-    with pytest.raises(ValueError, match="end shares do not sum"):
-        composition_arrows_panel(tax, heads_off, **_ENDS)
+    composition_arrows_panel(tax, own, start=_ENDS["start"], step=("dt", "dl", "dr"))
+    (arrows,) = tax.collections
+    tails = own[_ENDS["start"]].to_numpy()
+    heads = tails + own[["dt", "dl", "dr"]].to_numpy()
+    expected = _projected(tax, pd.DataFrame(heads)) - _projected(tax, pd.DataFrame(tails))
+    assert np.allclose(np.column_stack([arrows.U, arrows.V]), expected)
+    plt.close(fig)
+
+    fig, tax = _ternary()
+    removed = {**_ENDS}  # the head's shares: the painter subtracted the tail from them
+    with pytest.raises(TypeError, match="end"):
+        composition_arrows_panel(tax, _ON_SCALE, **removed)
+    with pytest.raises(KeyError, match="step_top"):  # no step in the rows: none is worked out
+        composition_arrows_panel(tax, scale_shares(_MOVES, _ENDS["start"]), **_TAIL)
     assert not tax.collections
     plt.close(fig)
 
@@ -239,11 +251,11 @@ def test_arrows_off_the_axes_scale_raise_and_the_painter_rescales_nothing():
 def test_arrows_follow_an_axes_made_with_another_sum():
     fig = plt.figure(figsize=(4, 4), dpi=100)
     tax = fig.add_subplot(projection="ternary", ternary_sum=100.0)
-    percent = scale_shares(_MOVES, _ENDS["start"], _ENDS["end"], total=100.0)
-    composition_arrows_panel(tax, percent, **_ENDS)
+    percent = arrow_steps(_MOVES, _ENDS["start"], _ENDS["end"], total=100.0)
+    composition_arrows_panel(tax, percent, **_TAIL)
     (arrows,) = tax.collections
     tails = tax.transProjection.transform(percent[_ENDS["start"]].to_numpy())
+    heads = tax.transProjection.transform(percent[_ENDS["end"]].to_numpy())
     assert np.allclose(arrows.get_offsets(), tails)
-    with pytest.raises(ValueError, match=r"ternary_sum \(100.0\)"):
-        composition_arrows_panel(tax, _ON_SCALE, **_ENDS)
+    assert np.allclose(np.column_stack([arrows.U, arrows.V]), heads - tails)
     plt.close(fig)

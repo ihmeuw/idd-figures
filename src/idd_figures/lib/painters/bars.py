@@ -23,8 +23,8 @@ recommended in the caller.
 Data contract: for ``bars_panel`` one row per bar with its position, start,
 value and width (optionally its series and the two ends of an interval); for
 ``range_bars_panel`` one row per group and pair value with ``lo``, ``hi``,
-``med``, ``mean`` and the bar's position, and optionally a second frame of unit
-values with each dot's position. Axes precondition: none. Both painters set
+``med``, ``mean``, the bar's position and the two ends of its mean tick, and
+optionally a second frame of unit values with each dot's position. Axes precondition: none. Both painters set
 nothing on the Axes: the names at the positions are the cell's ``xticks`` /
 ``yticks`` (:func:`idd_figures.lib.helpers.ticks.category_ticks`), as are the
 axis labels, the limits and the scale.
@@ -105,7 +105,9 @@ def bars_panel(
     interval on the value axis (``("interval_lo", "interval_hi")`` from
     ``bar_positions``), drawn at the bar's position with
     :func:`annotations.interval_bars`; ``err_style`` is that function's keyword
-    arguments (``capsize`` among them). ``value_fmt`` writes each bar's value at
+    arguments (``cap_s`` among them). The intervals are drawn after every bar and,
+    with a ``zorder``, at that level unless ``err_style`` gives its own.
+    ``value_fmt`` writes each bar's value at
     its end with ``Axes.bar_label`` (a ``%`` or ``{}`` format); ``value_style``
     is ``bar_label``'s keyword arguments over font size 7 and a 1-point padding.
     A row with a missing value or start draws no bar.
@@ -115,10 +117,9 @@ def bars_panel(
     """
     labels = labels if labels is not None else {}
     level = {} if zorder is None else {"zorder": zorder}
-    intervals = {"color": "0.2", "linewidth": 0.7}
-    if zorder is not None:
-        intervals["zorder"] = zorder + 0.5
-    intervals.update(err_style or {})
+    intervals = {"color": "0.2", "linewidth": 0.7, **level, **(err_style or {})}
+    span = "xerr" if horizontal else "yerr"
+    with_interval = []
     draw, start_name = (ax.barh, "left") if horizontal else (ax.bar, "bottom")
     for key, rows in _hue_series(df, hue, hue_order):
         values = rows[value].to_numpy(dtype="float64")
@@ -139,13 +140,13 @@ def bars_panel(
         )
         _unstick_floating(bars, begins[keep], horizontal=horizontal)
         if interval is not None:
-            ends = rows.dropna(subset=list(interval))
-            span = {"xerr": tuple(interval)} if horizontal else {"yerr": tuple(interval)}
-            interval_bars(ax, ends, x=position, y=position, **span, **intervals)
+            with_interval.append(rows.dropna(subset=list(interval)))
         if value_fmt is not None:
             ax.bar_label(
                 bars, fmt=value_fmt, **{"fontsize": 7, "padding": 1, **(value_style or {})}
             )
+    for ends in with_interval:  # after every bar: over them at the same z-order
+        interval_bars(ax, ends, x=position, y=position, **{span: tuple(interval)}, **intervals)
     return ax
 
 
@@ -156,16 +157,17 @@ def _draw_bar(
     hi,
     med,
     mean,
+    tick_left,
+    tick_right,
     *,
     edgecolor,
     med_color,
     lw=7,
-    bw=0.38,
     mean_lw=2.0,
     med_s=28,
 ):
     ax.plot([xpos, xpos], [lo, hi], color=edgecolor, solid_capstyle="round", lw=lw, zorder=2)
-    ax.hlines(mean, xpos - bw / 2, xpos + bw / 2, color=edgecolor, lw=mean_lw, zorder=3)
+    ax.hlines(mean, tick_left, tick_right, color=edgecolor, lw=mean_lw, zorder=3)
     ax.scatter(xpos, med, marker="D", s=med_s, color=med_color, zorder=4)
 
 
@@ -175,6 +177,7 @@ def range_bars_panel(
     *,
     years,
     position="position",
+    mean_tick=("tick_left", "tick_right"),
     pair_col="year_id",
     group_col=None,
     color_by=None,
@@ -184,7 +187,6 @@ def range_bars_panel(
     grey="#BDBDBD",
     med_dark="#222222",
     med_light="#C8C8C8",
-    bar_width=0.38,
     bar_lw=7,
     mean_lw=2.0,
     med_s=28,
@@ -196,7 +198,8 @@ def range_bars_panel(
     ``stats_df`` has one row per bar, as
     :func:`idd_figures.lib.helpers.bars.range_bar_positions` returns them: the
     bar's ``position`` on the x-axis, its ``lo``, ``hi``, ``med`` and ``mean``,
-    and in ``pair_col`` which of the two ``years`` it is (``(start, end)``; the
+    the two ends of the tick that marks its mean (the ``mean_tick`` pair of
+    columns), and in ``pair_col`` which of the two ``years`` it is (``(start, end)``; the
     column that tells a group's two bars apart, years by default, any two-level
     column otherwise). The bar of the first is grey; the bar of the second takes
     ``colors[row's color_by value]`` (``color_by`` names a column, so the groups
@@ -208,7 +211,7 @@ def range_bars_panel(
     its bar, which it is matched to by ``group_col`` and ``pair_col``
     (``group_col`` is needed only for that).
 
-    ``bar_width`` is the width of the mean tick. ``bar_lw`` and ``mean_lw`` are
+    ``bar_lw`` and ``mean_lw`` are
     the line widths of the range and of the mean tick in points, ``med_s`` the
     median diamond's size, ``dot_s`` / ``dot_alpha`` the unit dots' size and
     opacity.
@@ -230,11 +233,11 @@ def range_bars_panel(
             raise ValueError(msg)
         dots = dict(tuple(values_df.groupby([group_col, pair_col], sort=False)))
     pairs = stats_df[pair_col].to_numpy()
-    absent = [None] * len(stats_df)
+    absent = [None for _ in range(len(stats_df))]
     groups = stats_df[group_col].tolist() if dots else absent
     tones = stats_df[color_by].tolist() if color_by else absent
-    drawn = stats_df[[position, "lo", "hi", "med", "mean"]].to_numpy(dtype="float64")
-    for k, (at, lo, hi, med, mean) in enumerate(drawn):
+    drawn = stats_df[[position, "lo", "hi", "med", "mean", *mean_tick]].to_numpy(dtype="float64")
+    for k, (at, lo, hi, med, mean, tick_left, tick_right) in enumerate(drawn):
         if pairs[k] == first:
             edge, med_color = grey, med_light
         elif pairs[k] == second:
@@ -260,10 +263,11 @@ def range_bars_panel(
             hi,
             med,
             mean,
+            tick_left,
+            tick_right,
             edgecolor=edge,
             med_color=med_color,
             lw=bar_lw,
-            bw=bar_width,
             mean_lw=mean_lw,
             med_s=med_s,
         )
@@ -320,7 +324,6 @@ def plot_range_bars(
         pair_col=pair_col,
         group_col=group_col,
         values_df=dots,
-        bar_width=bar_width,
         **opts,
     )
     if name_col in stats_df.columns:

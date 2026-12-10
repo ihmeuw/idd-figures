@@ -137,6 +137,7 @@ def choropleth_painter(
     linewidth=0,
     missing_color=None,
     zorder=2,
+    boundary_zorder=3,
     missing_hatch=None,
     missing_edgecolor=None,
     missing_linewidth=None,
@@ -144,7 +145,9 @@ def choropleth_painter(
     """Fill polygons in ``gdf`` by ``value_col`` (binned via ``cmap``/``norm``); return ``ax``.
 
     Admin-agnostic: works for any level — it's just whichever GeoDataFrame you pass.
-    ``boundary_gdf`` overlays outlines (e.g. admin0) on top; ``missing_color`` fills
+    ``boundary_gdf`` overlays outlines (e.g. admin0) on top, at ``boundary_zorder``
+    (3, one level over the default fill; a fill raised with ``zorder`` needs it
+    raised too); ``missing_color`` fills
     polygons whose value is NaN (else they fall through to the basemap backdrop).
     ``missing_hatch`` (a matplotlib hatch, ``"///"``) hatches them and
     ``missing_edgecolor`` / ``missing_linewidth`` outline them; a hatch is drawn in
@@ -185,7 +188,7 @@ def choropleth_painter(
             color=boundary_color,
             linewidth=boundary_lw,
             transform=_PC,
-            zorder=zorder + 1,
+            zorder=boundary_zorder,
             aspect=None,
         )
     return ax
@@ -207,6 +210,7 @@ def raster_painter(
     boundary_gdf=None,
     boundary_color="black",
     boundary_lw=0.5,
+    boundary_zorder=3,
 ):
     """imshow a 2-D array on the GeoAxes; return ``ax``.
 
@@ -215,7 +219,9 @@ def raster_painter(
     ``cmap`` + ``norm``. ``extent`` is the DATA extent ``[lon_min, lon_max, lat_min, lat_max]``
     (may differ from the axes view). ``masked_color`` colours NaN/no-data pixels (via
     ``set_bad``); default leaves them transparent (legacy behaviour — ocean shows through).
-    Accepts numpy arrays or xarray DataArrays.
+    Accepts numpy arrays or xarray DataArrays. ``boundary_gdf`` overlays outlines at
+    ``boundary_zorder`` (3, one level over the default image; an image raised with
+    ``zorder`` needs it raised too).
     """
     arr = data2d.values if hasattr(data2d, "values") else np.asarray(data2d)
     if masked_color is not None:
@@ -236,7 +242,7 @@ def raster_painter(
             color=boundary_color,
             linewidth=boundary_lw,
             transform=_PC,
-            zorder=zorder + 1,
+            zorder=boundary_zorder,
             aspect=None,
         )
     return ax

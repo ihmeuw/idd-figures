@@ -1,4 +1,4 @@
-"""Pie helper: where each wedge of each pie starts, how far it sweeps and how large it is."""
+"""Pie helper: the two angles of each wedge of each pie, and how large it is drawn."""
 
 from __future__ import annotations
 
@@ -36,11 +36,13 @@ def pie_wedges(
     full_value=None,
     scale="radius",
     start_angle=90.0,
+    max_radius=20.0,
 ):
-    """The wedges of one pie per position: each row's start angle, sweep and size.
+    """The wedges of one pie per position: each row's two angles and its size.
 
     Does: turns the values of a pie's wedges into angles, and a value per wedge
-    or per pie into a fraction of the full radius.
+    or per pie into a fraction of the full radius and into the size the wedge is
+    drawn at.
 
     Takes: ``df``, tidy, one row per wedge. The rows that share an ``x`` (and
     ``y``) are one pie. The wedges run clockwise from ``start_angle`` (degrees;
@@ -53,11 +55,16 @@ def pie_wedges(
     largest value when None); with ``scale="area"`` the square root of that
     ratio, so that the wedge's area carries the value. A value per pie (its
     total) sizes whole pies; a value per wedge gives each wedge its own radius.
+    ``max_radius`` is the full radius in points: a pie is drawn like a marker,
+    round at any shape of the Axes.
 
     Returns: the rows of the wedges, pie after pie in the order the pies first
-    appear and in wedge order within a pie, with three columns added: ``start``
-    (degrees, where the wedge begins), ``sweep`` (degrees, clockwise from there)
-    and ``size`` (the fraction of the full radius). This is what
+    appear and in wedge order within a pie, with six columns added: ``start``
+    (degrees, where the wedge begins), ``sweep`` (degrees, clockwise from there),
+    ``end`` (degrees, where it ends: ``start`` less ``sweep``), ``size`` (the
+    fraction of the full radius), ``wedge_s`` (the wedge's size as a marker's:
+    its radius in points, squared) and ``full_s`` (the same for the full
+    radius, which a ring is drawn at). This is what
     :func:`idd_figures.lib.painters.pies.pies_panel` draws.
 
     Recommended in: the caller.
@@ -81,8 +88,19 @@ def pie_wedges(
             sizes = wedges[radius].to_numpy(dtype="float64") / full
             sizes = np.sqrt(sizes) if scale == "area" else sizes
         before = np.concatenate([[0.0], np.cumsum(sweeps)[:-1]])
-        pies.append(wedges.assign(start=start_angle - before, sweep=sweeps, size=sizes))
+        starts = start_angle - before
+        pies.append(
+            wedges.assign(
+                start=starts,
+                sweep=sweeps,
+                end=starts - sweeps,
+                size=sizes,
+                wedge_s=np.square(max_radius * sizes),
+                full_s=float(np.square(max_radius)),
+            )
+        )
     if not pies:
         nothing = pd.Series(dtype="float64")
-        return rows.assign(start=nothing, sweep=nothing, size=nothing)
+        added = ("start", "sweep", "end", "size", "wedge_s", "full_s")
+        return rows.assign(**dict.fromkeys(added, nothing))
     return pd.concat(pies, ignore_index=True)

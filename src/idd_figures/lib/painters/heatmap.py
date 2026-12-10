@@ -1,18 +1,19 @@
 """Heatmap painter: a table of values as coloured cells, optionally with the value written in.
 
-One row per cell, with the cell's position on each axis and its value. The cells
-are a ``pcolormesh`` of unit cells centred on those positions, so the Axes keeps
-whatever shape its layout cell has (no aspect ratio is set).
+One row per cell, with the cell's four edges and its value. Each cell is a
+rectangle drawn at the edges it is handed, so the Axes keeps whatever shape its
+layout cell has (no aspect ratio is set).
 
-Math before it can draw: each cell's place (column ``k`` at x = ``k``; row ``k``
-of ``n`` at y = ``n - 1 - k``, the first row on top), and, for values written in
-the cells, each text's tone against its cell. Helpers:
+Math before it can draw: each cell's place (column ``k`` centred on x = ``k``;
+row ``k`` of ``n`` on y = ``n - 1 - k``, the first row on top; its edges half a
+unit to either side of the centre), and, for values written in the cells, each
+text's tone against its cell. Helpers:
 :func:`idd_figures.lib.helpers.heatmap.heatmap_cells` and
 :func:`idd_figures.lib.helpers.heatmap.text_tones`, both recommended in the
-caller. Data contract: one row per cell with whole-number positions and a value
-(missing for an empty cell); at most one row at a position. Axes precondition:
-none. The painter sets nothing on the Axes: the names at the positions are the
-cell's ``xticks`` / ``yticks``
+caller. Data contract: one row per cell with its left, right, bottom and top
+edge and a value (missing for an empty cell), and, for a text, its centre; at
+most one row per cell. Axes precondition: none. The painter sets nothing on the
+Axes: the names at the positions are the cell's ``xticks`` / ``yticks``
 (:func:`idd_figures.lib.helpers.ticks.category_ticks`, with ``reverse=True`` for
 the rows).
 """
@@ -20,33 +21,9 @@ the rows).
 from __future__ import annotations
 
 import numpy as np
-import pandas as pd
+from matplotlib.collections import PolyCollection
 
 __all__ = ["heatmap_panel"]
-
-
-def _positions(df, column):
-    """The whole-number positions in ``column``."""
-    at = pd.to_numeric(df[column], errors="coerce").to_numpy(dtype="float64")
-    if not (np.isfinite(at).all() and (at == np.round(at)).all()):
-        msg = (
-            f"{column!r} does not hold whole-number positions; heatmap_panel draws each row's "
-            "cell at its position (helpers.heatmap.heatmap_cells gives a table's cells theirs)"
-        )
-        raise ValueError(msg)
-    return at.astype(int)
-
-
-def _mesh(columns, rows, values):
-    """What ``pcolormesh`` takes for unit cells centred on the positions: the cells' edges
-    on each axis and the matrix of values, bottom row first."""
-    if len(np.unique(np.column_stack([rows, columns]), axis=0)) != len(values):
-        msg = "more than one row at a position; heatmap_panel draws one cell per position"
-        raise ValueError(msg)
-    left, right, bottom, top = columns.min(), columns.max(), rows.min(), rows.max()
-    matrix = np.full((top - bottom + 1, right - left + 1), np.nan)
-    matrix[rows - bottom, columns - left] = values
-    return np.arange(left, right + 2) - 0.5, np.arange(bottom, top + 2) - 0.5, matrix
 
 
 def heatmap_panel(
@@ -54,6 +31,7 @@ def heatmap_panel(
     df,
     *,
     value,
+    edges=("left", "right", "bottom", "top"),
     x="column",
     y="row",
     cmap="viridis",
@@ -66,17 +44,17 @@ def heatmap_panel(
 ):
     """Draw one coloured cell per row of ``df`` onto ``ax`` and return ``ax``.
 
-    Each row is a cell: ``x`` and ``y`` hold its whole-number position on each
-    axis and ``value`` what it is coloured by. The cell is one unit wide and
-    high, centred on its position; a row whose value is missing, and a position
-    with no row, is left empty.
+    Each row is a cell: ``edges`` names the four columns holding its left,
+    right, bottom and top edge, and ``value`` what it is coloured by. The cell is
+    the rectangle between those edges; a row whose value is missing is left
+    empty, as is any place no row covers. The view ends on the outermost edges.
     :func:`idd_figures.lib.helpers.heatmap.heatmap_cells` gives the cells of a
-    table these positions.
+    table their edges, and their centres in ``column`` and ``row``.
 
     The colours come from ``cmap`` and ``norm`` (None: the values' own range);
     pass the same ``norm`` to ``ScalarMappable(norm, cmap)`` for the colour bar.
-    ``fmt`` (a ``str.format`` pattern, ``"{:.2f}"``) writes each value in its
-    cell. ``text_color`` names a column holding each text's colour
+    ``fmt`` (a ``str.format`` pattern, ``"{:.2f}"``) writes each value at its
+    cell's centre, which ``x`` and ``y`` name. ``text_color`` names a column holding each text's colour
     (:func:`idd_figures.lib.helpers.heatmap.text_tones` makes the one that is
     dark on a light cell and light on a dark one); without it the texts take
     ``text_style``'s colour, or matplotlib's. ``text_style`` is the texts'
@@ -88,22 +66,42 @@ def heatmap_panel(
     """
     if len(df) == 0:
         return ax
-    columns, rows = _positions(df, x), _positions(df, y)
+    absent = [name for name in edges if name not in df.columns]
+    if absent:
+        msg = (
+            f"heatmap_panel: no column {absent} for the cells' edges; "
+            "helpers.heatmap.heatmap_cells gives a table's cells theirs"
+        )
+        raise ValueError(msg)
+    if df.duplicated(list(edges)).any():
+        msg = "more than one row for a cell; heatmap_panel draws one cell per row"
+        raise ValueError(msg)
+    left, right, bottom, top = (df[name].to_numpy(dtype="float64") for name in edges)
     values = df[value].to_numpy(dtype="float64")
-    x_edges, y_edges, matrix = _mesh(columns, rows, values)
-    ax.pcolormesh(
-        x_edges,
-        y_edges,
-        np.ma.masked_invalid(matrix),
+    corners = [
+        [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
+        for x0, x1, y0, y1 in zip(left, right, bottom, top, strict=True)
+    ]
+    cells = PolyCollection(
+        corners,
         cmap=cmap,
         norm=norm,
         edgecolors=edgecolor,
-        linewidth=linewidth,
+        linewidths=linewidth,
+        antialiaseds=False,  # as pcolormesh: no seam between two cells
     )
+    cells.set_array(np.ma.masked_invalid(values))
+    cells.autoscale_None()  # a norm without limits takes the values' range now, for a colour bar
+    # every edge is sticky, so the view ends on the outermost ones, with no margin
+    cells.sticky_edges.x.extend([*left, *right])  # type: ignore[union-attr]  # a list at run time
+    cells.sticky_edges.y.extend([*bottom, *top])  # type: ignore[union-attr]
+    ax.add_collection(cells)
+    ax.autoscale_view()
     if fmt is not None:
         style = {"fontsize": 8, "ha": "center", "va": "center", **(text_style or {})}
-        tones = [None] * len(df) if text_color is None else df[text_color].tolist()
-        for column, row, cell, tone in zip(columns, rows, values, tones, strict=True):
+        absent_tones = [None for _ in range(len(df))]
+        tones = absent_tones if text_color is None else df[text_color].tolist()
+        for column, row, cell, tone in zip(df[x], df[y], values, tones, strict=True):
             if np.isfinite(cell):
                 look = style if tone is None else {**style, "color": tone}
                 ax.text(column, row, fmt.format(cell), **look)

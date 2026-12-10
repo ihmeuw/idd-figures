@@ -34,6 +34,7 @@ def histogram_panel(
     outline_lw=1.2,
     label=None,
     zorder=1,
+    outline_zorder=2,
 ):
     """Draw the bins in ``df`` as a histogram onto ``ax`` and return ``ax``.
 
@@ -43,9 +44,10 @@ def histogram_panel(
     bins are in order and adjoin (each bin's left edge is the right edge of the
     one before); anything else raises. A frame without rows draws nothing.
 
-    ``fill`` draws the filled shape in ``color`` at ``alpha``; ``outline`` (a
-    colour) adds the step outline of the same bins one z-order level above,
-    ``outline_lw`` points wide. With ``fill=False`` only the outline is drawn,
+    ``fill`` draws the filled shape in ``color`` at ``alpha`` and ``zorder``;
+    ``outline`` (a colour) adds the step outline of the same bins at
+    ``outline_zorder`` (2, one level over the default fill; a fill raised with
+    ``zorder`` needs it raised too), ``outline_lw`` points wide. With ``fill=False`` only the outline is drawn,
     in ``outline`` or else ``color``. The shape stands on zero, which the axis
     keeps as its limit. ``label`` is the sample's legend entry.
 
@@ -76,7 +78,7 @@ def histogram_panel(
             color=color if outline is None else outline,
             linewidth=outline_lw,
             alpha=None if fill else alpha,
-            zorder=zorder + 1,
+            zorder=outline_zorder,
             label=None if fill else label,
         )
     return ax

@@ -8,7 +8,7 @@ from matplotlib.collections import PathCollection
 from matplotlib.colors import to_rgba
 
 from idd_figures.lib.painters.annotations import (
-    _OpenRectangle,
+    _SidedRectangle,
     axes_legend,
     corner_text,
     interval_bars,
@@ -126,24 +126,35 @@ def test_point_labels_offset_and_text_kwargs_reach_the_annotation():
 
 
 @pytest.mark.parametrize(
-    ("corner", "ha", "va", "xy"),
+    ("corner", "ha", "va", "xy", "inside"),
     [
-        ("upper left", "left", "top", (0.0, 1.0)),
-        ("upper right", "right", "top", (1.0, 1.0)),
-        ("lower left", "left", "bottom", (0.0, 0.0)),
-        ("lower right", "right", "bottom", (1.0, 0.0)),
+        ("upper left", "left", "top", (0.0, 1.0), (4, -4)),
+        ("upper right", "right", "top", (1.0, 1.0), (-4, -4)),
+        ("lower left", "left", "bottom", (0.0, 0.0), (4, 4)),
+        ("lower right", "right", "bottom", (1.0, 0.0), (-4, 4)),
     ],
 )
-def test_corner_text_anchors_inside_the_named_corner(corner, ha, va, xy):
+def test_corner_text_anchors_inside_the_named_corner(corner, ha, va, xy, inside):
     fig, ax = plt.subplots()
-    out = corner_text(ax, text="n = 12", corner=corner, pad=6)
+    out = corner_text(ax, text="n = 12", corner=corner)
     assert out is ax
     note = ax.texts[0]
     assert note.get_text() == "n = 12"
     assert (note.get_ha(), note.get_va()) == (ha, va)
     assert note.xy == xy
-    # the offset points INTO the axes from the corner
-    assert note.xyann == (6 if xy[0] == 0 else -6, 6 if xy[1] == 0 else -6)
+    assert note.xyann == inside  # without an offset: 4 points INTO the axes from the corner
+    plt.close(fig)
+
+
+def test_corner_text_offset_is_the_shift_from_the_corner_as_given():
+    fig, ax = plt.subplots()
+    corner_text(ax, text="n = 12", corner="lower right", offset=(-6, 9))
+    note = ax.texts[0]
+    assert note.xyann == (-6, 9)  # the painter turns no sign: the caller writes the shift
+    assert (note.get_ha(), note.get_va()) == ("right", "bottom")
+    removed = {"pad": 6}  # the argument the painter built the shift from
+    with pytest.raises(AttributeError, match="pad"):
+        corner_text(ax, text="n = 12", **removed)
     plt.close(fig)
 
 
@@ -200,21 +211,21 @@ def test_axes_legend_takes_built_handles():
     plt.close(fig)
 
 
-def test_interval_caps_mark_both_ends_in_points():
+def test_interval_caps_mark_both_ends_at_the_marker_size_given():
     df = pd.DataFrame({"x": [1.0, 2.0], "y": [5.0, 6.0], "lo": [0.5, 1.5], "hi": [1.5, 2.5]})
     fig, ax = plt.subplots()
-    interval_bars(ax, df, x="x", y="y", xerr=("lo", "hi"), capsize=3, color="red", linewidth=1.5)
+    interval_bars(ax, df, x="x", y="y", xerr=("lo", "hi"), cap_s=36, color="red", linewidth=1.5)
     caps = [c for c in ax.collections if isinstance(c, PathCollection)]
     assert [c.get_offsets().tolist() for c in caps] == [
         [[0.5, 5.0], [1.5, 6.0]],
         [[1.5, 5.0], [2.5, 6.0]],
     ]
-    assert all(c.get_sizes().tolist() == [36.0] for c in caps)  # (2 * capsize) ** 2
+    assert all(c.get_sizes().tolist() == [36.0] for c in caps)  # cap_s, as given
     assert all(c.get_linewidths().tolist() == [1.5] for c in caps)
     plt.close(fig)
 
     fig, ax = plt.subplots()
-    interval_bars(ax, df, x="x", y="y", yerr=("lo", "hi"), capsize=3)
+    interval_bars(ax, df, x="x", y="y", yerr=("lo", "hi"), cap_s=36)
     caps = [c for c in ax.collections if isinstance(c, PathCollection)]
     assert [c.get_offsets().tolist() for c in caps] == [
         [[1.0, 0.5], [2.0, 1.5]],
@@ -225,6 +236,9 @@ def test_interval_caps_mark_both_ends_in_points():
     fig, ax = plt.subplots()
     interval_bars(ax, df, x="x", y="y", xerr=("lo", "hi"))
     assert not [c for c in ax.collections if isinstance(c, PathCollection)]  # none by default
+    removed = {"capsize": 3}  # a length the painter squared into a marker size
+    with pytest.raises(TypeError, match="capsize"):
+        interval_bars(ax, df, x="x", y="y", xerr=("lo", "hi"), **removed)
     plt.close(fig)
 
 
@@ -269,10 +283,60 @@ def test_a_closed_shaded_region_keeps_its_centred_text_and_returns_the_axes():
     assert rectangle.get_alpha() == 0.15
     assert ax.dataLim.extents.tolist() == [0, 0, 2, 4]  # a closed rectangle is in the data limits
     note = ax.texts[0]
-    assert note.get_position() == (1.0, 2.0)
+    assert note.xy == (0.5, 0.5)  # the middle of the rectangle: matplotlib places it
+    assert note.xycoords is rectangle
     assert (note.get_ha(), note.get_va()) == ("center", "center")
     assert note.get_fontsize() == 11
-    assert note.get_zorder() == 1  # one level over the rectangle
+    assert note.get_zorder() == 1  # over a rectangle at the default level
+    fig.canvas.draw()
+    drawn = note.get_window_extent()
+    expected = ax.transData.transform((1.0, 2.0))  # on linear axes: where the midpoint is drawn
+    assert np.allclose([np.mean(drawn.intervalx), np.mean(drawn.intervaly)], expected, atol=1.0)
+    plt.close(fig)
+
+
+def test_the_centred_text_of_a_shaded_region_is_in_the_middle_of_what_is_drawn():
+    fig, ax = plt.subplots()
+    ax.set_xscale("log")
+    shaded_region(ax, x=(1.0, 100.0), y=(0.0, 4.0), text="mid")
+    fig.canvas.draw()
+    drawn = ax.texts[0].get_window_extent()
+    middle = ax.transData.inverted().transform((np.mean(drawn.intervalx), np.mean(drawn.intervaly)))
+    # halfway across the drawn rectangle is 10 on a log axis, not the sides' mean (50.5)
+    assert middle[0] == pytest.approx(10.0, rel=0.05)
+    plt.close(fig)
+
+
+def test_the_text_of_a_shaded_region_keeps_its_own_level():
+    fig, ax = plt.subplots()
+    shaded_region(ax, x=(0, 2), y=(0, 4), text="low", zorder=5)
+    assert ax.patches[0].get_zorder() == 5
+    assert ax.texts[0].get_zorder() == 1  # no level is computed from the rectangle's
+    shaded_region(ax, x=(0, 2), y=(0, 4), text="low", zorder=5, text_style={"zorder": 6})
+    assert ax.texts[1].get_zorder() == 6
+    plt.close(fig)
+
+
+def test_a_closed_shaded_region_widens_a_view_that_is_still_to_be_scaled():
+    fig, ax = plt.subplots()
+    ax.plot([1.0, 2.0], [0.2, 0.8])  # the view is scaled to this when it is next read
+    shaded_region(ax, x=(0.0, 5.0), y=(0.0, 1.0))
+    fig.canvas.draw()
+    assert ax.get_xlim()[0] <= 0.0
+    assert ax.get_xlim()[1] >= 5.0
+    assert ax.get_ylim()[0] <= 0.0
+    assert ax.get_ylim()[1] >= 1.0
+    plt.close(fig)
+
+
+def test_a_shaded_region_takes_its_sides_in_the_axis_units():
+    days = [np.datetime64("2020-01-01"), np.datetime64("2020-03-01")]
+    fig, ax = plt.subplots()
+    ax.plot(days, [0.0, 1.0])
+    shaded_region(ax, x=(days[0], days[1]), y=(0.2, 0.8))
+    box = ax.patches[0].get_bbox()
+    assert [box.x0, box.x1] == ax.convert_xunits(days).tolist()
+    assert [box.y0, box.y1] == [0.2, 0.8]
     plt.close(fig)
 
 
@@ -305,7 +369,7 @@ def test_an_open_shaded_region_follows_the_limits_and_stays_out_of_the_data_limi
     shaded_region(ax, x=(None, 2.5), y=(None, 2.5), text="behind", anchor="lower left")
     assert ax.dataLim.x0 == 1.0  # the marks alone
     rectangle = ax.patches[0]
-    assert isinstance(rectangle, _OpenRectangle)
+    assert isinstance(rectangle, _SidedRectangle)
     for xlim, ylim in (((-5, 5), (-2, 6)), ((0, 10), (1, 8))):
         ax.set_xlim(xlim)
         ax.set_ylim(ylim)
@@ -333,6 +397,6 @@ def test_an_open_shaded_region_needs_an_anchor_for_its_text_and_a_known_one():
     plt.close(fig)
 
 
-def test_an_open_rectangle_off_any_axes_keeps_its_own_box():
+def test_a_rectangle_off_any_axes_keeps_its_own_box():
     # no Axes, so no view limits to read the open sides from
-    assert _OpenRectangle((None, 1.0), (0.0, None)).get_bbox().extents.tolist() == [0, 0, 1, 1]
+    assert _SidedRectangle((None, 1.0), (0.0, None)).get_bbox().extents.tolist() == [0, 0, 1, 1]

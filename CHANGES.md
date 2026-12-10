@@ -29,6 +29,127 @@ calls themselves
 and draw what they drew before. A consumer that calls only those, with none of the options
 an entry lists as removed, changes nothing, except for the default order (last entry).
 
+## 2026-12-10, second commit (HASH_PENDING)
+
+Arithmetic is math (ruling of 2026-12-10, after f677a19). A painter's code now holds no
+arithmetic operator and no call that reduces or reorders numbers, and
+`tests/lib/painters/test_no_arithmetic.py` reads the painters' source for one. These
+entries move the sums, differences and products the painters still held to the helpers, or
+make the result an argument. Each replacement below draws what the old call drew (compared
+pixel for pixel) unless its entry says otherwise.
+
+### `pies_panel` takes each wedge's marker size
+
+Removed from the painter (a TypeError): `max_radius=`, `size=`. `max_radius` is the
+helper's (20 points by default, as the painter's was). `pie_wedges` now returns `end`,
+`wedge_s` and `full_s` beside `start`, `sweep` and `size`, and the painter reads them
+(`end=`, `s=`, `ring_s=` name the columns).
+
+```python
+wedges = pie_wedges(df, x="slot", hue="part", angle="share", max_radius=12.0)   # was the painter's
+pies_panel(ax, wedges, x="slot", hue="part", ring=True)
+```
+
+A frame of wedges built without the helper needs `end` (`start` less `sweep`) and
+`wedge_s` (the radius in points, squared; `full_s` for a ring).
+
+With `zorder=`, the ring was half a level under the wedges. It now takes their level and
+is drawn before them. The picture changes where another mark at that level was drawn
+before the pies: the ring is now over it. `ring={"zorder": 2.5}` gives the ring a level of
+its own.
+
+### `range_bars_panel` takes the two ends of each mean tick
+
+Removed from the painter (a TypeError): `bar_width=`. `range_bar_positions` returns
+`tick_left` and `tick_right` with each bar's `position`, and the painter draws the tick
+between them (`mean_tick=` names the two columns). A call through the helper drops
+`bar_width=` from the painter's arguments and keeps it in the helpers'. A frame with the
+caller's own positions needs the two columns. `plot_range_bars(bar_width=)` is as it was.
+
+### `heatmap_panel` draws each cell between its four edges
+
+`heatmap_cells` returns `left`, `right`, `bottom` and `top` beside `column` and `row`, and
+the painter draws the rectangle between them (`edges=` names the four columns). `x` and
+`y` name the cell's centre, where `fmt=` writes the value. A call through `heatmap_cells`
+is unchanged. A frame with the caller's own positions and no edges raises a ValueError;
+it needs the four columns (for a unit cell, the position less and plus a half). The
+painter no longer requires whole-number positions, and a cell can be any size.
+
+The cells are a `PolyCollection` with one value per row; they were the `QuadMesh` of
+`pcolormesh`. Code that read the drawn matrix back from `ax.collections[0]` changes.
+
+### `composition_arrows_panel` takes each arrow's tail and step
+
+Removed from the painter (a TypeError): `end=`. A new helper scales both ends (as
+`scale_shares` does) and returns the step from each tail to its head; the painter draws
+`start` and `step=` (default `("step_top", "step_left", "step_right")`).
+
+```python
+from idd_figures.lib.helpers.composition import arrow_steps
+
+arrows = arrow_steps(df, start, end)       # total= the Axes' ternary_sum when it is not 1
+composition_arrows_panel(tax, arrows, start=start)
+```
+
+The painter no longer raises for shares that are off the Axes' scale (the check was a
+sum). Arrows built without the helper are drawn as handed.
+
+### `interval_bars` takes the cap's marker size
+
+Removed (a TypeError): `capsize=`. `cap_s=` is the cap's marker size in points squared, as
+`Axes.scatter` takes it: `capsize=3` is `cap_s=36` (twice the cap size, squared). In
+`bars_panel`, `err_style={"capsize": 2}` is `err_style={"cap_s": 16}`.
+
+### `corner_text` takes the text's shift from the corner
+
+Removed: `pad=` (an AttributeError from matplotlib, which is passed the options the
+painter does not know). `offset=(right, up)` is the shift in points; without it the text
+is 4 points inside the corner, as it was. `pad=6` is:
+
+| corner | `offset` |
+|---|---|
+| upper left | `(6, -6)` |
+| upper right | `(-6, -6)` |
+| lower left | `(6, 6)` |
+| lower right | `(-6, 6)` |
+
+### `shaded_region` centres its text on the rectangle as drawn
+
+No call fails. The centred text (no `anchor=`) is placed by matplotlib at the middle of
+the drawn rectangle. On linear axes that is where it was. On a log axis it was at the mean
+of the two sides and is now halfway across the drawn rectangle.
+
+The text was one z-order level over the rectangle. It is now at level 1 unless
+`text_style={"zorder": ...}` gives another: the same for the default `zorder=0`, and under
+a rectangle raised over 1.
+
+### A mark drawn over another has its own level
+
+No call fails, and a call that passes no `zorder` draws what it drew. Where a painter drew
+one of its marks a level over another, it computed that level from `zorder`. Each now has
+its own argument, whose default is the level it had:
+
+| Painter | Argument (default) | Over |
+|---|---|---|
+| `histogram_panel` | `outline_zorder=2` | the fill, `zorder=1` |
+| `trajectory_panel` | `marker_zorder=3`, `end_zorder=4` | the line, `zorder=2` |
+| `choropleth_painter`, `raster_painter` | `boundary_zorder=3` | the fill or image, `zorder=2` |
+
+A call that raised `zorder` passes the others as well
+(`histogram_panel(ax, bins, zorder=5, outline_zorder=6)`).
+
+Three painters draw the lower mark first at the same level instead:
+
+- `lines_panel`: every band is drawn before the first line. With `zorder=` a band was one
+  level under its line and now takes the line's level. With one `zorder` for all series
+  the picture changes only where another mark sat between the two levels. With a level
+  per series, a band is now over the lines of lower levels. `band_zorder=` (one value, or
+  a dict by series) gives the bands levels of their own.
+- `bars_panel`: the intervals are drawn after every bar. With `zorder=` they were half a
+  level over the bars and now take the bars' level; `err_style={"zorder": ...}` gives
+  them their own.
+- `pies_panel`: the ring (first entry).
+
 ## 2026-12-10 (f677a19)
 
 A painter does no math (ruling of 2026-12-10; `ROLES.md`, "The rule"). These entries move
@@ -75,9 +196,9 @@ dots = range_dot_positions(values_df, **place, seed=0)
 range_bars_panel(ax, bars, years=(2000, 2023), group_col="location_id", values_df=dots)
 ```
 
-`pair_offset=` goes to both helpers. `bar_width=`, when it is not the default, goes to the
-helpers and to the painter (the helpers space the pair by it; the painter draws the mean
-tick that wide). `group_col=` is needed by the painter only with `values_df=`. A
+`pair_offset=` and `bar_width=` go to both helpers (they space the pair by the width and
+give each bar the two ends of its mean tick, that wide; the painter takes no `bar_width`
+since the second commit of this date, above). `group_col=` is needed by the painter only with `values_df=`. A
 `group_order` that names a group without rows was an error; the group now keeps its
 position and nothing is drawn there. `plot_range_bars` takes what it took and makes these
 calls.
@@ -99,11 +220,12 @@ x; a missing or negative height. `by=` names the columns of a facet's panels.
 
 ### `heatmap_panel` draws the cells it is given
 
-Removed from the painter (a TypeError): `x_order=`, `y_order=`. `x` and `y` now name the
-cell's whole-number position on each axis (default `"column"` and `"row"`), which a helper
-gives the cells of a table. A call that passes category names there raises a ValueError;
-one whose categories are whole numbers (years) raises nothing and draws each cell at that
-number. With `fmt=`, the painter no longer chooses black or white for each text:
+Removed from the painter (a TypeError): `x_order=`, `y_order=`. A helper gives the cells
+of a table their place: each cell's four edges, which the painter draws, and its centre
+(`"column"` and `"row"`, which `x` and `y` name). A call that passes the table itself, with
+category names in `x` and `y`, raises a ValueError. (This paragraph and the code are in the
+form of the second commit of this date, above, when the edges became the helper's.) With
+`fmt=`, the painter no longer chooses black or white for each text:
 `text_color=` names a column of colors, which a second helper makes.
 
 ```python
@@ -151,7 +273,7 @@ Removed: `composition_panel(text=, text_where=, text_style=)` (a TypeError). A t
 points is `point_labels`, on positions that the cell computes on its ternary Axes:
 
 ```python
-from idd_figures.lib.helpers.composition import scale_shares, ternary_xy
+from idd_figures.lib.helpers.composition import ternary_xy
 from idd_figures.lib.painters.annotations import point_labels
 
 cell(
@@ -168,12 +290,15 @@ cell(
 `text_where` is `point_labels`' `where=`, and the keys of `text_style` are its keyword
 arguments. `plot_composition` takes `text=`, `text_where=` and `text_style=` as before.
 
-`composition_arrows_panel` scaled each end of an arrow to the Axes' `ternary_sum`. It now
-raises a ValueError for an end that does not sum to it; the caller scales first:
+`composition_arrows_panel` scaled each end of an arrow to the Axes' `ternary_sum`. The
+caller now scales first, with the helper that also gives each arrow its step (the code is
+in the form of the second commit of this date, above; the painter takes no `end=`):
 
 ```python
-on_scale = scale_shares(df, start, end)          # total= the Axes' ternary_sum when it is not 1
-composition_arrows_panel(tax, on_scale, start=start, end=end)
+from idd_figures.lib.helpers.composition import arrow_steps
+
+arrows = arrow_steps(df, start, end)             # total= the Axes' ternary_sum when it is not 1
+composition_arrows_panel(tax, arrows, start=start)
 ```
 
 ### The map painters cut nothing and leave the aspect as set
@@ -318,8 +443,9 @@ given frame passes `xlim` / `ylim`.
 ### `pies_panel` draws the wedges it is given
 
 Removed from the painter (a TypeError): `angle=`, `radius=`, `hue_order=`, `full_value=`,
-`scale=`, `start_angle=`. They are the helper's, which adds the columns `start`, `sweep`
-and `size` that the painter reads:
+`scale=`, `start_angle=`. They are the helper's, which adds the columns the painter reads
+(`start`, `end`, `sweep`, `wedge_s`; `max_radius=` is the helper's too since the second
+commit of 2026-12-10, above):
 
 ```python
 from idd_figures.lib.helpers.pies import pie_wedges

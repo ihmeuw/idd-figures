@@ -20,10 +20,12 @@ _FIRST = _DF[_DF["slot"] == 0.0]
 
 def test_wedges_sweep_their_share_clockwise_from_the_top():
     wedges = pie_wedges(_FIRST, angle="share", **_KW)
-    assert list(wedges.columns) == [*_DF.columns, "start", "sweep", "size"]
+    added = ["start", "sweep", "end", "size", "wedge_s", "full_s"]
+    assert list(wedges.columns) == [*_DF.columns, *added]
     assert wedges["part"].tolist() == ["a", "b", "c"]
     assert wedges["sweep"].tolist() == [90.0, 90.0, 180.0]
     assert wedges["start"].tolist() == [90.0, 0.0, -90.0]  # a from 12 o'clock, b from 3, c from 6
+    assert wedges["end"].tolist() == [0.0, -90.0, -270.0]  # where each wedge stops
     assert wedges["size"].tolist() == [1.0, 1.0, 1.0]
 
 
@@ -91,4 +93,20 @@ def test_an_unknown_scale_raises():
 def test_no_rows_give_no_wedges():
     wedges = pie_wedges(_DF.iloc[:0], **_KW)
     assert len(wedges) == 0
-    assert {"start", "sweep", "size"} <= set(wedges.columns)
+    assert {"start", "sweep", "end", "size", "wedge_s", "full_s"} <= set(wedges.columns)
+
+
+def test_a_wedge_ends_where_the_next_one_of_its_pie_begins():
+    wedges = pie_wedges(_FIRST, angle="share", start_angle=0.0, **_KW)
+    assert wedges["end"].tolist() == [-90.0, -180.0, -360.0]
+    assert wedges["end"].tolist()[:-1] == wedges["start"].tolist()[1:]
+
+
+def test_the_marker_sizes_are_the_radius_in_points_squared():
+    full = pie_wedges(_FIRST, **_KW)  # the default full radius: 20 points
+    assert full["wedge_s"].tolist() == [400.0] * 3
+    assert full["full_s"].tolist() == [400.0] * 3
+    sized = pie_wedges(_FIRST, radius="level", max_radius=10.0, **_KW)
+    assert sized["size"].tolist() == [0.5, 1.0, 0.25]  # the fraction of the full radius
+    assert sized["wedge_s"].tolist() == [25.0, 100.0, 6.25]  # (10 x 0.5)^2, 10^2, (10 x 0.25)^2
+    assert sized["full_s"].tolist() == [100.0] * 3  # the size a ring is drawn at

@@ -27,6 +27,28 @@ _A = _DF[_DF["unit"] == "a"]
 _KW = {"x": "x", "y": "y"}  # the rows are in the order of t: the painter joins them as they run
 
 
+def test_the_line_its_markers_and_its_ends_each_sit_at_a_level_of_their_own():
+    fig, ax = plt.subplots()
+    trajectory_panel(ax, _A, **_KW)
+    along, first, last = ax.collections
+    levels = [ax.lines[0].get_zorder(), along.get_zorder(), first.get_zorder(), last.get_zorder()]
+    assert levels == [2, 3, 4, 4]  # the defaults: each over the one before
+    plt.close(fig)
+
+    fig, ax = plt.subplots()
+    trajectory_panel(ax, _A, zorder=7, marker_zorder=7.5, end_zorder=9, **_KW)
+    along, first, last = ax.collections
+    levels = [ax.lines[0].get_zorder(), along.get_zorder(), first.get_zorder(), last.get_zorder()]
+    assert levels == [7, 7.5, 9, 9]
+    plt.close(fig)
+
+    fig, ax = plt.subplots()
+    trajectory_panel(ax, _A, zorder=7, **_KW)  # the line alone is raised: nothing follows it
+    along, first, _ = ax.collections
+    assert (ax.lines[0].get_zorder(), along.get_zorder(), first.get_zorder()) == (7, 3, 4)
+    plt.close(fig)
+
+
 def test_alpha_reaches_the_line_and_its_markers_and_leaves_the_ends_opaque():
     fig, ax = plt.subplots()
     trajectory_panel(ax, _A, alpha=0.3, **_KW)

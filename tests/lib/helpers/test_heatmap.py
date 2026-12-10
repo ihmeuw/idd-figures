@@ -22,7 +22,19 @@ def test_cells_take_their_place_in_the_order_of_first_appearance():
     assert cells["other"].tolist() == ["p", "q", "r"] * 2
     assert cells["column"].tolist() == [0, 1, 2, 0, 1, 2]
     assert cells["row"].tolist() == [1, 1, 1, 0, 0, 0]  # the first row is the highest
-    assert list(cells.columns) == ["spec", "other", "agree", "column", "row"]
+    added = ["column", "row", "left", "right", "bottom", "top"]
+    assert list(cells.columns) == ["spec", "other", "agree", *added]
+
+
+def test_each_cell_has_its_four_edges_half_a_unit_from_its_centre():
+    cells = heatmap_cells(_DF, x="other", y="spec")
+    assert cells["left"].tolist() == [-0.5, 0.5, 1.5] * 2
+    assert cells["right"].tolist() == [0.5, 1.5, 2.5] * 2
+    assert cells["bottom"].tolist() == [0.5] * 3 + [-0.5] * 3
+    assert cells["top"].tolist() == [1.5] * 3 + [0.5] * 3
+    # two cells side by side share an edge, as do two cells one over the other
+    assert cells["right"].tolist()[0] == cells["left"].tolist()[1]
+    assert cells["bottom"].tolist()[0] == cells["top"].tolist()[3]
 
 
 def test_a_cell_without_a_row_is_added_with_its_value_missing():

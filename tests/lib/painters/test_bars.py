@@ -111,7 +111,11 @@ def test_group_order_orders_the_groups_and_leaves_out_the_unlisted():
 
 
 def test_the_range_bars_painter_draws_each_bar_at_the_position_in_its_row():
-    placed = _STATS.assign(position=[5.0, 6.5, 20.0, 21.0])  # no helper: the caller's own places
+    placed = _STATS.assign(  # no helper: the caller's own places
+        position=[5.0, 6.5, 20.0, 21.0],
+        tick_left=[4.0, 6.4, 19.0, 20.5],
+        tick_right=[5.5, 6.6, 20.5, 23.0],
+    )
     fig, ax = plt.subplots()
     range_bars_panel(ax, placed, years=("control", "treated"), pair_col="arm")
     assert [line.get_xdata().tolist() for line in ax.lines] == [
@@ -121,9 +125,35 @@ def test_the_range_bars_painter_draws_each_bar_at_the_position_in_its_row():
         [21.0] * 2,
     ]
     assert _ranges(ax) == _GROUP_1 + _GROUP_2
-    for moved in ("group_order", "pair_offset", "seed"):
+    # the tick at each mean runs between the two ends in its row, whatever they are
+    ticks = [c.get_segments()[0].tolist() for c in ax.collections if isinstance(c, LineCollection)]
+    assert ticks == [
+        [[4.0, 2.0], [5.5, 2.0]],
+        [[6.4, 4.0], [6.6, 4.0]],
+        [[19.0, 3.0], [20.5, 3.0]],
+        [[20.5, 5.0], [23.0, 5.0]],
+    ]
+    for moved in ("group_order", "pair_offset", "seed", "bar_width"):
         with pytest.raises(TypeError, match=moved):
             range_bars_panel(ax, placed, years=("control", "treated"), pair_col="arm", **{moved: 1})
+    plt.close(fig)
+
+
+def test_mean_tick_names_the_columns_of_the_ticks_two_ends():
+    placed = _STATS.assign(position=[0.0, 1.0, 2.0, 3.0], a=[-0.1, 0.9, 1.9, 2.9], b=0.5)
+    fig, ax = plt.subplots()
+    range_bars_panel(ax, placed, years=("control", "treated"), pair_col="arm", mean_tick=("a", "b"))
+    ticks = [c.get_segments()[0].tolist() for c in ax.collections if isinstance(c, LineCollection)]
+    assert [(tick[0][0], tick[1][0]) for tick in ticks] == [
+        (-0.1, 0.5),
+        (0.9, 0.5),
+        (1.9, 0.5),
+        (2.9, 0.5),
+    ]
+    plt.close(fig)
+    fig, ax = plt.subplots()
+    with pytest.raises(KeyError, match="tick_left"):  # a frame without the ends is not guessed at
+        range_bars_panel(ax, placed, years=("control", "treated"), pair_col="arm")
     plt.close(fig)
 
 
@@ -478,18 +508,31 @@ def test_interval_style_passes_to_interval_bars_and_follows_the_orientation():
         hi="hi",
         horizontal=True,
         zorder=3,
-        err_style={"color": "red", "capsize": 2},
+        err_style={"color": "red", "cap_s": 16},
         **_BARS,
     )
     (segments,) = [c for c in ax.collections if isinstance(c, LineCollection)]
     assert sorted((s[0][1], s[0][0], s[1][0]) for s in segments.get_segments()) == pytest.approx(
         [(0.0, 0.8, 1.2), (1.0, 2.5, 3.5)]
     )
-    assert segments.get_zorder() == 3.5
+    assert segments.get_zorder() == 3  # the bars' level: no level is computed from it
+    drawn = ax.get_children()
+    assert all(drawn.index(segments) > drawn.index(bar) for bar in ax.patches)  # after every bar
     assert tuple(segments.get_colors()[0]) == (1.0, 0.0, 0.0, 1.0)
     caps = [c for c in ax.collections if isinstance(c, PathCollection)]
     assert len(caps) == 2  # the caps at the two ends
-    assert caps[0].get_sizes().tolist() == [16.0]  # 2 * capsize points long
+    assert caps[0].get_sizes().tolist() == [16.0]  # cap_s, as given
+    plt.close(fig)
+
+
+def test_the_intervals_of_every_series_are_drawn_after_the_last_bar():
+    fig, ax = plt.subplots()
+    _bars(ax, _PARTS, lo="lo", hi="hi", zorder=3, err_style={"zorder": 7}, **_BARS)
+    drawn = ax.get_children()
+    intervals = [c for c in ax.collections if isinstance(c, LineCollection)]
+    assert len(intervals) > 1  # one per series
+    assert min(drawn.index(c) for c in intervals) > max(drawn.index(bar) for bar in ax.patches)
+    assert {c.get_zorder() for c in intervals} == {7}  # err_style's own level wins
     plt.close(fig)
 
 

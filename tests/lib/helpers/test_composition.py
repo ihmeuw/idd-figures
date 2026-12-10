@@ -1,11 +1,11 @@
-"""Unit tests for the composition helpers: shares put on one sum, and on the Axes' plane."""
+"""Unit tests for the composition helpers: shares on one sum, arrow steps, the Axes' plane."""
 
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 import pytest
 
-from idd_figures.lib.helpers.composition import scale_shares, ternary_xy
+from idd_figures.lib.helpers.composition import arrow_steps, scale_shares, ternary_xy
 
 _DF = pd.DataFrame(
     {
@@ -42,6 +42,26 @@ def test_total_is_the_sum_the_triples_are_put_on():
     percent = scale_shares(_DF, _START, total=100.0)
     assert np.allclose(percent[list(_START)].sum(axis=1), 100.0)
     assert percent.loc[0, "t0"] == pytest.approx(60.0)
+
+
+def test_arrow_steps_scale_both_ends_and_add_the_step_from_tail_to_head():
+    before = _DF.copy()
+    arrows = arrow_steps(_DF, _START, _END)
+    assert arrows.loc[0, list(_START)].tolist() == pytest.approx([0.6, 0.2, 0.2])
+    assert arrows.loc[0, list(_END)].tolist() == pytest.approx([0.3, 0.3, 0.4])
+    steps = arrows[["step_top", "step_left", "step_right"]].to_numpy()
+    assert steps[0].tolist() == pytest.approx([-0.3, 0.1, 0.2])  # the head less the tail
+    assert steps[1].tolist() == pytest.approx([-0.1, -0.3, 0.4])
+    assert np.allclose(steps.sum(axis=1), 0.0)  # both ends are on the same sum
+    assert list(arrows["name"]) == ["a", "b"]
+    assert _DF.equals(before)  # a copy
+
+
+def test_arrow_steps_follow_the_total_and_name_their_columns_as_asked():
+    arrows = arrow_steps(_DF, _START, _END, total=100.0, step=("dt", "dl", "dr"))
+    assert np.allclose(arrows[list(_START)].sum(axis=1), 100.0)
+    assert arrows.loc[0, ["dt", "dl", "dr"]].tolist() == pytest.approx([-30.0, 10.0, 20.0])
+    assert "step_top" not in arrows.columns
 
 
 def test_ternary_xy_is_where_the_axes_puts_the_points():
