@@ -29,7 +29,7 @@ calls themselves
 and draw what they drew before. A consumer that calls only those, with none of the options
 an entry lists as removed, changes nothing, except for the default order (last entry).
 
-## 2026-12-10, second commit (HASH_PENDING)
+## 2026-12-10, second commit (2d4ac94)
 
 Arithmetic is math (ruling of 2026-12-10, after f677a19). A painter's code now holds no
 arithmetic operator and no call that reduces or reorders numbers, and
