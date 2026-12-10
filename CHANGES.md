@@ -29,7 +29,7 @@ calls themselves
 and draw what they drew before. A consumer that calls only those, with none of the options
 an entry lists as removed, changes nothing, except for the default order (last entry).
 
-## 2026-12-10
+## 2026-12-10 (f677a19)
 
 A painter does no math (ruling of 2026-12-10; `ROLES.md`, "The rule"). These entries move
 what the painters still computed to helpers that the caller runs, and what two painters
@@ -220,7 +220,7 @@ color-bar slot, `colorbar(mappable, inset=(left, bottom, width, height),
 bar_calls=[axes_call(...)])`, which draws the bar in that part of its cell. `map_panel` and
 `map_facet` build their legends with `bin_legend_cell`.
 
-## 2026-12-09
+## 2026-12-09 (f677a19)
 
 These entries move two things out of the painters (the entries of 2026-12-10, above,
 finish both). Math goes to helpers that the caller runs (`idd_figures.lib.helpers`). What a painter set on the Axes (axis labels, the names
