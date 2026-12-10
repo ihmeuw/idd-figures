@@ -768,9 +768,114 @@ def test_map_cell_defaults_are_a_map_facet_panels_and_unknown_options_raise():
         "borders": False,
     }
     assert content.kwargs["draw_data"] is True
-    assert (content.aspect, content.preview) == (1.0, False)
+    assert content.preview is False
+    assert [call.method for call in content.axes] == ["set_extent", "set_aspect"]
     asked = map_cell(extent=(0, 6, 0, 4), preview=True, ocean=True, lakes=True, borders=True)
     assert [asked.kwargs[k] for k in ("ocean", "lakes", "borders", "draw_data")] == [False] * 4
     assert map_cell(extent=(0, 6, 0, 4), preview=True, ocean="fill").kwargs["ocean"] == "fill"
     with pytest.raises(TypeError, match="unknown options \\['draw_data', 'not_an_option'\\]"):
         map_cell(extent=(0, 6, 0, 4), not_an_option=1, draw_data=False)
+
+
+def test_map_axes_calls_are_the_extent_the_aspect_and_the_fill():
+    import cartopy.crs as ccrs
+    from matplotlib.colors import to_rgba
+
+    from idd_figures.lib.layouts.grids import AxesCall
+    from idd_figures.lib.layouts.maps import map_axes_calls
+
+    extent, aspect = map_axes_calls((0, 6, 0, 4), ocean=False)
+    assert isinstance(extent, AxesCall)
+    assert (extent.method, extent.args) == ("set_extent", ((0, 6, 0, 4),))
+    assert isinstance(extent.kwargs["crs"], ccrs.PlateCarree)
+    # a degree of longitude as long as one of latitude, inside the cell's box
+    assert (aspect.method, aspect.args, aspect.kwargs) == (
+        "set_aspect",
+        (1.0,),
+        {"adjustable": "box"},
+    )
+    assert len(map_axes_calls((0, 6, 0, 4))) == 2  # the Natural Earth ocean is a painter's mark
+    *_, fill = map_axes_calls((0, 6, 0, 4), ocean="fill")
+    assert (fill.method, fill.args) == ("set_facecolor", (to_rgba("#A6B6DC", 0.5),))
+    *_, styled = map_axes_calls((0, 6, 0, 4), ocean="fill", ocean_style={"color": "red"})
+    assert styled.args == (to_rgba("red", 0.5),)
+    with pytest.raises(ValueError, match="ocean_style: unknown style keys"):
+        map_axes_calls((0, 6, 0, 4), ocean="fill", ocean_style={"colour": "red"})
+
+
+def test_a_map_cell_sets_its_extent_and_fill_before_the_painter_runs():
+    from matplotlib.colors import to_rgba
+
+    from idd_figures.lib.layouts.grids import cell, grid, panel_grid
+    from idd_figures.lib.layouts.maps import map_cell
+    from idd_figures.lib.painters import maps as painters
+
+    seen = {}
+    original = painters.map_cell_painter
+
+    def watching(ax, _data=None, **kwargs):
+        seen["xlim"] = tuple(round(v) for v in ax.get_xlim())
+        seen["face"] = ax.get_facecolor()
+        return original(ax, _data, **kwargs)
+
+    content = map_cell(extent=(0, 6, 0, 4), ocean="fill", ocean_style={"alpha": 1.0})
+    content.painter = watching
+    fig = panel_grid(grid((1, 1), [cell((0, 0), content, name="map")]), figsize=(6, 4))
+    assert seen["xlim"] == (0, 6)
+    assert seen["face"] == to_rgba("#A6B6DC", 1.0)
+    ax = fig.axes_by_name["map"]
+    assert tuple(round(v) for v in ax.get_ylim()) == (0, 4)
+    plt.close(fig)
+
+
+def _pixels(fig):
+    import numpy as np
+
+    fig.canvas.draw()
+    return np.asarray(fig.canvas.buffer_rgba()).copy()
+
+
+def test_a_map_cell_written_out_by_the_caller_is_the_map_cell():
+    import cartopy.crs as ccrs
+    import numpy as np
+
+    from idd_figures.lib.geo_fixture import make_synthetic_continents
+    from idd_figures.lib.layouts.grids import cell, grid, paint, panel_grid
+    from idd_figures.lib.layouts.maps import map_axes_calls, map_cell
+    from idd_figures.lib.painters.maps import map_cell_painter
+
+    polygons = make_synthetic_continents()
+    cmap, norm, _ = binned_colormap([0, 25, 50, 75, 100])
+    extent = (0, 6, 0, 4)
+    options = {"cmap": cmap, "norm": norm, "boundary_gdf": polygons, "ocean": "fill"}
+    short = cell((0, 0), map_cell(polygons, "value", extent=extent, **options), name="map")
+    written = cell(
+        (0, 0),
+        paint(map_cell_painter, None, gdf=polygons, value_col="value", extent=extent, **options),
+        name="map",
+        projection=ccrs.PlateCarree(),
+        axes=map_axes_calls(extent, ocean="fill"),
+    )
+    figures = [panel_grid(grid((1, 1), [c]), figsize=(6, 3)) for c in (short, written)]
+    assert figures[1].axes_by_name["map"].get_aspect() == 1.0  # no painter has changed it
+    assert np.array_equal(_pixels(figures[0]), _pixels(figures[1]))
+    for fig in figures:
+        plt.close(fig)
+
+
+def test_the_map_layouts_cut_the_disputed_lines_to_the_extent_before_the_painter():
+    import geopandas as gpd
+    from shapely.geometry import box
+
+    from idd_figures.lib.layouts.maps import map_cell
+
+    lines = gpd.GeoDataFrame(
+        geometry=[box(2, 1, 9, 3), box(50, 50, 60, 60)], crs="EPSG:4326"
+    )  # one reaches out of the extent, one lies outside it
+    content = map_cell(extent=(0, 6, 0, 4), disputed_gdf=lines)
+    cut = content.kwargs["disputed_gdf"]
+    assert len(cut) == 1
+    assert tuple(cut.total_bounds) == (2.0, 1.0, 6.0, 3.0)
+    assert len(lines) == 2  # the caller's frame is not changed
+    preview = map_cell(extent=(0, 6, 0, 4), disputed_gdf=lines, preview=True)
+    assert preview.kwargs["disputed_gdf"] is lines  # not drawn in a preview, so not cut

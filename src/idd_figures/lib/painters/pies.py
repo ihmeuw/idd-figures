@@ -2,17 +2,24 @@
 
 A pie is placed like a scatter marker: its centre is a point in data
 coordinates and its radius is in points, so the pies are round at any axes
-shape and no aspect ratio is set. The frame is tidy: one row per wedge, with the
-pie's position in ``x`` (and ``y``), the wedge's part in ``hue``, and optionally
-a column for the wedge's angle and one for its radius. Those two columns give
-the pie kinds: shares at one radius, pies sized by a total, wedges of equal
-angle whose radius is the value, wedges whose angle and radius read different
-columns.
+shape and no aspect ratio is set. Wedges that start at given angles, sweep given
+angles and have given radii cover the pie kinds: shares at one radius, pies
+sized by a total, wedges of equal angle whose radius is the value, wedges whose
+angle and radius read different columns.
 
-For a row of pies the positions are the pies' codes
+Math before it can draw: each wedge's start angle, sweep and size from the
+values. Helper: :func:`idd_figures.lib.helpers.pies.pie_wedges`, recommended in
+the caller. A full radius that depends on the size of the Axes (so many pies
+side by side) is math on the Axes, the cell's.
+
+Data contract: one row per wedge with the pie's position in ``x`` (and ``y``),
+the wedge's part in ``hue``, and its ``start`` (degrees), ``sweep`` (degrees,
+clockwise) and ``size`` (fraction of the full radius). Axes precondition: the
+limits hold the pies. Like markers, the pies' extent in points is not part of
+the data limits, so the caller's limits (or margins) go around the centres. For
+a row of pies the positions are the pies' codes
 (:func:`idd_figures.lib.colors.category_codes`) and the names under them are the
-caller's ``ax.set_xticks``. Like markers, the pies' extent in points is not part
-of the data limits: set the limits (or margins) around the centres.
+cell's ``xticks`` (:func:`idd_figures.lib.helpers.ticks.category_ticks`).
 """
 
 from __future__ import annotations
@@ -26,20 +33,8 @@ from idd_figures.lib.frames import level_order
 
 __all__ = ["pies_panel"]
 
-_SCALES = ("radius", "area")
 _FULL_TURN = 360.0
 _RING = {"facecolor": "none", "edgecolor": "0.4", "linestyle": ":", "linewidth": 0.8}
-
-
-def _sweeps(weights):
-    """Each wedge's share of a full turn; equal shares when the weights sum to zero.
-
-    A missing weight counts as zero.
-    """
-    weights = np.nan_to_num(weights)
-    if weights.sum() <= 0:
-        return np.full(len(weights), 1.0 / max(len(weights), 1))
-    return weights / weights.sum()
 
 
 def _wedge(start, sweep):
@@ -64,76 +59,53 @@ def pies_panel(
     x,
     hue,
     y=None,
-    angle=None,
-    radius=None,
-    hue_order=None,
+    start="start",
+    sweep="sweep",
+    size="size",
     colors=None,
     max_radius=20.0,
-    full_value=None,
-    scale="radius",
-    start_angle=90.0,
     ring=None,
     edgecolor="white",
     linewidth=0.5,
     alpha=None,
     zorder=None,
 ):
-    """Draw one pie per position in ``df`` onto ``ax`` and return ``ax``.
+    """Draw the wedges of ``df`` onto ``ax``, one pie per position, and return ``ax``.
 
-    ``df`` is tidy: one row per wedge. The rows that share an ``x`` (and ``y``;
-    0 when None) are one pie, centred there in data coordinates. The wedges run
-    clockwise from ``start_angle`` (degrees; 90 is the top) in ``hue_order``
-    (their first appearance in the rows when None; a value not listed is not drawn),
-    coloured by
-    ``colors[hue value]`` (the colour cycle in that order when None).
-
-    Angles: a wedge sweeps its ``angle`` value's share of the pie's sum; with
-    ``angle=None`` every wedge of a pie has the same sweep. A pie whose angles
-    sum to zero also gets equal sweeps.
-
-    Radii: ``max_radius`` is the full radius in points. With ``radius=None``
-    every wedge has it. Otherwise ``radius`` names a column and a wedge's radius
-    is its value over ``full_value`` (the column's largest value when None)
-    times the full radius; with ``scale="area"`` the square root of that ratio,
-    so the wedge's area carries the value. A value per pie (its total) sizes
-    whole pies; a value per wedge gives each wedge its own radius.
+    ``df`` has one row per wedge, as
+    :func:`idd_figures.lib.helpers.pies.pie_wedges` returns them. A wedge is
+    centred at its ``x`` (and ``y``; 0 when None) in data coordinates, begins at
+    its ``start`` angle (degrees; 90 is the top), runs clockwise over its
+    ``sweep`` and reaches its ``size`` times ``max_radius`` (the full radius, in
+    points). A wedge with no sweep or no size is not drawn. The wedges are
+    coloured by ``colors[hue value]`` (the colour cycle, in the order the values
+    first appear in the rows, when None).
 
     ``ring`` draws the circle of the full radius behind every pie: ``True`` for
     a dotted outline, or a dict of patch options over it (``facecolor`` to fill
     it). The wedges are one collection with no legend entries; build the legend
     from the same colours with :func:`idd_figures.lib.style.legend_handles`.
     """
-    if scale not in _SCALES:
-        msg = f"scale must be one of {_SCALES}, got {scale!r}"
-        raise ValueError(msg)
-    order = level_order(df[hue], hue_order)
-    palette = colors if colors is not None else {key: f"C{k}" for k, key in enumerate(order)}
-    rank = {key: k for k, key in enumerate(order)}
-    rows = df[df[hue].isin(order)]
-    full = full_value
-    if radius is not None and full is None:
-        full = float(np.nanmax(rows[radius].to_numpy(dtype="float64"))) if len(rows) else 1.0
-    paths, radii, centres, faces, rings = [], [], [], [], []
-    for position, pie in rows.groupby([x] if y is None else [x, y], sort=False):
-        centre = (position[0], 0.0 if y is None else position[1])
-        wedges = pie.sort_values(hue, key=lambda keys: keys.map(rank), kind="stable")
-        shares = _sweeps(
-            np.ones(len(wedges)) if angle is None else wedges[angle].to_numpy(dtype="float64")
-        )
-        sizes = np.ones(len(wedges))
-        if radius is not None:
-            sizes = wedges[radius].to_numpy(dtype="float64") / full
-            sizes = np.sqrt(sizes) if scale == "area" else sizes
-        start = start_angle
-        for key, share, size in zip(wedges[hue], shares, sizes, strict=True):
-            sweep = _FULL_TURN * share
-            if sweep > 0 and size > 0:
-                paths.append(_wedge(start, sweep))
-                radii.append(max_radius * size)
-                centres.append(centre)
-                faces.append(palette[key])
-            start -= sweep
-        rings.append(centre)
+    palette = colors
+    if palette is None:
+        palette = {key: f"C{k}" for k, key in enumerate(level_order(df[hue]))}
+    heights = np.zeros(len(df)) if y is None else df[y].to_numpy()
+    positions = list(zip(df[x].to_numpy(), heights, strict=True))
+    paths, radii, centres, faces = [], [], [], []
+    for centre, key, begin, turn, part in zip(
+        positions,
+        df[hue],
+        df[start].to_numpy(dtype="float64"),
+        df[sweep].to_numpy(dtype="float64"),
+        df[size].to_numpy(dtype="float64"),
+        strict=True,
+    ):
+        if turn > 0 and part > 0:
+            paths.append(_wedge(begin, turn))
+            radii.append(max_radius * part)
+            centres.append(centre)
+            faces.append(palette[key])
+    rings = list(dict.fromkeys(positions))  # every pie's centre once, in order
     level = {} if zorder is None else {"zorder": zorder}
     place = {"offset_transform": ax.transData}
     if ring and rings:

@@ -3,24 +3,35 @@
 Absorbs the AROC scatter, the "left behind" quadrant scatter, and the background
 scatter of the AID figures — they differ only in encodings (all parameters).
 
-A dot per row is also the mark of three charts that need no painter of their own,
-each a few calls on one Axes (the layers of a ``layers_panel`` cell in a grid):
+A dot per row is also the mark of four charts that need no painter of their own,
+each a few painter calls on one Axes (a cell's list of ``paint`` calls):
 a dot with an interval per row (:func:`annotations.interval_bars`, then the
-dots), a dumbbell (``interval_bars`` between the two ends, then a call per end)
-and a jittered strip (``jitter``; a second call with ``marker="_"`` and
-``edgecolors=None`` marks each strip's centre). A text beside chosen points is
-:func:`annotations.point_labels`, a reference line :func:`annotations.reference_lines`
-and a shaded rectangle :func:`annotations.shaded_region`; ``plot_scatter``, the
-standalone figure function, makes those calls for its ``ref_lines`` and
-``shade`` arguments. On a categorical axis the positions are the
+dots), a dumbbell (``interval_bars`` between the two ends, then a call per end),
+a jittered strip (the rows moved by :func:`idd_figures.lib.helpers.scatter.jitter`;
+a second call with ``marker="_"`` and ``edgecolors=None`` marks each strip's
+centre) and a beeswarm (the rows placed by
+:func:`idd_figures.lib.helpers.beeswarm.beeswarm_positions`). A text beside
+chosen points is :func:`annotations.point_labels`, a reference line
+:func:`annotations.reference_lines` and a shaded rectangle
+:func:`annotations.shaded_region`; ``plot_scatter``, the standalone figure
+function, makes those calls for its ``ref_lines`` and ``shade`` arguments.
+
+Math before it can draw: none for a plain scatter. A size that is a function of
+a column, positions moved by noise and a beeswarm's positions are computed
+before the painter is called; helpers: :func:`idd_figures.lib.style.size_by_logpop`
+(or any function of the column) and ``jitter``, recommended in the caller, and
+``beeswarm_positions``, recommended in the layout's cell.
+
+Data contract: one row per dot, with its position in two columns; optionally a
+column of sizes (points squared), a column of groups or a column of values to
+colour by. Axes precondition: none. On a categorical axis the positions are the
 categories' codes (:func:`idd_figures.lib.colors.category_codes`) and the tick
-names are the caller's ``ax.set_xticks``.
+names are the cell's ``xticks`` (:func:`idd_figures.lib.helpers.ticks.category_ticks`).
 """
 
 from __future__ import annotations
 
 import matplotlib.pyplot as plt
-import numpy as np
 
 from idd_figures.lib.frames import level_order
 from idd_figures.lib.painters.annotations import reference_lines, shaded_region
@@ -29,38 +40,25 @@ __all__ = ["plot_scatter", "scatter_panel"]
 
 
 def _resolve_size(size, df):
-    """Resolve ``size`` to a scalar or per-point array.
-
-    ``size`` may be None, a scalar, a column name, or ``(column, fn)`` where
-    ``fn`` maps the column values to sizes (e.g. ``("pop", size_by_logpop)``).
-    """
+    """``size`` as a scalar or a value per point: None, a number, or a column's values
+    (one number when the column holds one value)."""
     if size is None:
         return None
     if isinstance(size, (int, float)):
         return size
     if isinstance(size, str):
-        return df[size].to_numpy()
-    if isinstance(size, tuple) and len(size) == 2:
-        col, fn = size
-        return fn(df[col])
-    msg = "size must be None, a scalar, a column name, or (column, fn)"
+        sizes = df[size].to_numpy()
+        # One size for every dot is passed as one number: matplotlib then draws the
+        # dots as one marker stamped at each position, as it does for a scalar size
+        # (a beeswarm's dots, whose size column holds one value).
+        if len(sizes) and (sizes == sizes[0]).all():
+            return sizes[0]
+        return sizes
+    msg = (
+        "size must be None, a number or a column name; a size computed from a column is "
+        "computed before the painter is called: df.assign(dot=fn(df[column])), size='dot'"
+    )
     raise TypeError(msg)
-
-
-def _jittered(df, x, y, jitter, seed):
-    """``df`` with uniform noise added to its positions.
-
-    ``jitter`` is the half-width of the noise in data units: one number for
-    ``x``, or an ``(x, y)`` pair. ``seed`` fixes the draw.
-    """
-    jitter_x, jitter_y = jitter if isinstance(jitter, (tuple, list)) else (jitter, 0.0)
-    rng = np.random.default_rng(seed)
-    moved = {}
-    if jitter_x:
-        moved[x] = df[x] + rng.uniform(-jitter_x, jitter_x, len(df))
-    if jitter_y:
-        moved[y] = df[y] + rng.uniform(-jitter_y, jitter_y, len(df))
-    return df.assign(**moved)
 
 
 def scatter_panel(
@@ -80,20 +78,17 @@ def scatter_panel(
     marker="o",
     label=None,
     zorder=2,
-    xlabel=None,
-    ylabel=None,
     hue_order=None,
     missing_color=None,
     color_col=None,
     cmap="viridis",
     norm=None,
-    jitter=None,
-    seed=0,
     rasterized=False,
 ):
     """Draw a scatter onto ``ax`` and return ``ax``.
 
-    ``size`` encodes marker size (see :func:`_resolve_size`).
+    ``size`` is the marker size in points squared: a number, or the name of a
+    column that holds each dot's (``s_default`` when None).
 
     Colour is one of three encodings. ``color`` is one colour for every point.
     ``hue`` + ``colors`` (a dict) colours by group, one legend entry per group:
@@ -105,11 +100,10 @@ def scatter_panel(
     ``norm`` to every call that shares a colour bar, and build the bar from
     ``ScalarMappable(norm, cmap)``.
 
-    ``jitter`` adds uniform noise to the positions: a half-width in data units
-    for x, or an ``(x, y)`` pair; ``seed`` fixes it. ``rasterized`` rasterizes
-    the marks (tens of thousands of points in a vector file).
+    ``rasterized`` rasterizes the marks (tens of thousands of points in a vector
+    file).
 
-    The painter draws the dots and nothing else. A reference line
+    The painter draws the dots and sets nothing on the Axes. A reference line
     (:func:`annotations.reference_lines`), a shaded rectangle
     (:func:`annotations.shaded_region`), an interval per row
     (:func:`annotations.interval_bars`) and a text beside chosen points
@@ -118,9 +112,6 @@ def scatter_panel(
     if color_col is not None and hue is not None:
         msg = "color_col (a value through cmap and norm) and hue (a colour per group): give one"
         raise ValueError(msg)
-    if jitter is not None:
-        df = _jittered(df, x, y, jitter, seed)
-
     marks = {
         "alpha": alpha,
         "edgecolors": edgecolors,
@@ -149,18 +140,25 @@ def scatter_panel(
             else {"c": df[color_col], "cmap": cmap, "norm": norm}
         )
         ax.scatter(df[x], df[y], s=s_default if s is None else s, label=label, **encoding, **marks)
-
-    if xlabel is not None:
-        ax.set_xlabel(xlabel)
-    if ylabel is not None:
-        ax.set_ylabel(ylabel)
     return ax
 
 
-def plot_scatter(df, *, ax=None, figsize=(8, 6), title=None, ref_lines=None, shade=None, **opts):
+def plot_scatter(
+    df,
+    *,
+    ax=None,
+    figsize=(8, 6),
+    title=None,
+    xlabel=None,
+    ylabel=None,
+    ref_lines=None,
+    shade=None,
+    **opts,
+):
     """A scatter figure of one panel; returns the Axes.
 
-    Makes the Axes (unless ``ax`` is given) and, as the figure function, puts up
+    Makes the Axes (unless ``ax`` is given), labels its axes with ``xlabel`` and
+    ``ylabel`` and, as the figure function, puts up
     to three painter calls on it: ``shaded_region(**shade)`` under the marks,
     ``scatter_panel`` with ``opts``, and the lines of ``ref_lines``. ``shade``
     is a dict of :func:`annotations.shaded_region` arguments (``x``, ``y``,
@@ -185,6 +183,10 @@ def plot_scatter(df, *, ax=None, figsize=(8, 6), title=None, ref_lines=None, sha
             raise ValueError(msg)
         reference_lines(ax, h=ref_lines.get("h", ()))
         reference_lines(ax, v=ref_lines.get("v", ()), alpha=0.5)
+    if xlabel is not None:
+        ax.set_xlabel(xlabel)
+    if ylabel is not None:
+        ax.set_ylabel(ylabel)
     if title is not None:
         ax.set_title(title)
     return ax

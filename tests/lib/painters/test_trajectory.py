@@ -3,10 +3,12 @@
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
+import pytest
 from matplotlib.colors import to_rgba
 
+from idd_figures.lib.helpers.order import sort_within
 from idd_figures.lib.painters.annotations import interval_bars, point_labels
-from idd_figures.lib.painters.trajectory import trajectory_panel
+from idd_figures.lib.painters.trajectory import plot_trajectory, trajectory_panel
 
 _DF = pd.DataFrame(
     {
@@ -22,7 +24,7 @@ _DF = pd.DataFrame(
     }
 )
 _A = _DF[_DF["unit"] == "a"]
-_KW = {"x": "x", "y": "y", "order": "t"}
+_KW = {"x": "x", "y": "y"}  # the rows are in the order of t: the painter joins them as they run
 
 
 def test_alpha_reaches_the_line_and_its_markers_and_leaves_the_ends_opaque():
@@ -54,11 +56,56 @@ def test_marker_where_selects_the_rows_that_get_a_marker():
 
 def test_end_values_choose_the_rows_that_get_the_end_markers():
     fig, ax = plt.subplots()
-    trajectory_panel(ax, _A, marker_s=None, end_values=(2010, 2020), **_KW)
+    trajectory_panel(ax, _A, marker_s=None, end_col="t", end_values=(2010, 2020), **_KW)
     first, last = ax.collections
     assert np.asarray(first.get_offsets()).tolist() == [[2.0, 3.0]]
     assert np.asarray(last.get_offsets()).tolist() == [[3.0, 2.0]]
     plt.close(fig)
+
+
+def test_without_end_values_the_end_markers_are_on_the_first_and_last_row():
+    fig, ax = plt.subplots()
+    trajectory_panel(ax, _A.iloc[[2, 0, 3, 1]], marker_s=None, **_KW)
+    first, last = ax.collections
+    assert np.asarray(first.get_offsets()).tolist() == [[3.0, 2.0]]  # the rows' order, not t's
+    assert np.asarray(last.get_offsets()).tolist() == [[2.0, 3.0]]
+    plt.close(fig)
+
+
+def test_end_col_and_end_values_come_together():
+    fig, ax = plt.subplots()
+    with pytest.raises(ValueError, match="given together"):
+        trajectory_panel(ax, _A, end_values=(2010, 2020), **_KW)
+    with pytest.raises(ValueError, match="given together"):
+        trajectory_panel(ax, _A, end_col="t", **_KW)
+    plt.close(fig)
+
+
+def test_the_painter_joins_the_rows_in_the_order_given_and_does_not_sort():
+    shuffled = _A.iloc[[2, 0, 3, 1]]
+    fig, ax = plt.subplots()
+    trajectory_panel(ax, shuffled, **_KW)
+    assert ax.lines[0].get_xdata().tolist() == [3.0, 1.0, 4.0, 2.0]
+    with pytest.raises(TypeError, match="order"):
+        trajectory_panel(ax, shuffled, **{**_KW, "order": "t"})  # ordering rows is the caller's
+    plt.close(fig)
+
+
+def test_plot_trajectory_sorts_each_path_by_order_and_reads_end_values_from_it():
+    shuffled = _DF.iloc[[6, 2, 0, 5, 3, 1, 4]]  # b appears first
+    ax = plot_trajectory(
+        shuffled, x="x", y="y", order="t", group="unit", marker_s=None, end_values=(2010, 2020)
+    )
+    assert [line.get_xdata().tolist() for line in ax.lines] == [
+        [1.5, 2.5, 3.5],
+        [1.0, 2.0, 3.0, 4.0],
+    ]
+    ends = [np.asarray(marks.get_offsets()).tolist() for marks in ax.collections]
+    assert ends == [[[2.5, 2.5]], [[3.5, 1.0]], [[2.0, 3.0]], [[3.0, 2.0]]]  # b's two, then a's
+    plt.close(ax.figure)
+    ax = plot_trajectory(shuffled[shuffled["unit"] == "a"], x="x", y="y")  # no order: as they run
+    assert ax.lines[0].get_xdata().tolist() == [3.0, 1.0, 4.0, 2.0]
+    plt.close(ax.figure)
 
 
 def test_end_hollow_gives_a_white_face_and_an_edge_in_the_path_colour():
@@ -121,13 +168,14 @@ def test_labels_give_the_lines_their_legend_entries():
 def test_paths_follow_the_first_appearance_in_the_rows_or_group_order():
     labels = {"a": "A", "b": "B"}
     fig, ax = plt.subplots()
-    trajectory_panel(ax, _DF.iloc[::-1], group="unit", labels=labels, **_KW)  # b first
+    backwards = sort_within(_DF.iloc[::-1], "t", within="unit")  # b first, each path by t
+    trajectory_panel(ax, backwards, group="unit", labels=labels, **_KW)
     assert [line.get_label() for line in ax.lines] == ["B", "A"]
     assert ax.get_legend_handles_labels()[1] == ["B", "A"]
-    assert ax.lines[0].get_xdata().tolist() == [1.5, 2.5, 3.5]  # still ordered by t
+    assert ax.lines[0].get_xdata().tolist() == [1.5, 2.5, 3.5]
     plt.close(fig)
     fig, ax = plt.subplots()
-    trajectory_panel(ax, _DF.iloc[::-1], group="unit", group_order=["a", "b"], labels=labels, **_KW)
+    trajectory_panel(ax, backwards, group="unit", group_order=["a", "b"], labels=labels, **_KW)
     assert [line.get_label() for line in ax.lines] == ["A", "B"]
     plt.close(fig)
     fig, ax = plt.subplots()

@@ -1,12 +1,23 @@
-"""Unit tests for bars_panel and for range_bars_panel's options (its base behaviour is in test_painters)."""
+"""Unit tests for bars_panel and range_bars_panel.
+
+The painters draw the positions they are handed, so most tests here take the
+caller's two steps, helper then painter (``_bars`` and ``_range_bars`` below),
+and check what is drawn. The helpers' own tests are in
+tests/lib/helpers/test_bars.py.
+"""
 
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 import pytest
 from matplotlib.collections import LineCollection, PathCollection
+from matplotlib.ticker import AutoLocator
 
-from idd_figures.lib.painters.bars import bars_panel, range_bars_panel
+from idd_figures.lib.frames import level_order
+from idd_figures.lib.helpers.bars import bar_positions, range_bar_positions, range_dot_positions
+from idd_figures.lib.helpers.ticks import category_ticks
+from idd_figures.lib.layouts.grids import cell, grid, paint, panel_grid
+from idd_figures.lib.painters.bars import bars_panel, plot_range_bars, range_bars_panel
 
 _STATS = pd.DataFrame(
     {
@@ -27,37 +38,123 @@ _VALUES = pd.DataFrame(
     }
 )
 _KW = {"group_col": "gid", "years": ("control", "treated"), "pair_col": "arm"}
+# (lo, hi) of each group's two range lines, as _STATS holds them
+_GROUP_1 = [(1.0, 3.0), (2.0, 5.0)]
+_GROUP_2 = [(2.0, 4.0), (3.0, 9.0)]
+
+
+def _range_bars(
+    ax,
+    stats,
+    *,
+    group_col,
+    years,
+    pair_col,
+    values_df=None,
+    group_order=None,
+    pair_offset=None,
+    **draw,
+):
+    """A caller's two steps: place the bars (and the unit dots), then paint them."""
+    place = {
+        "group_col": group_col,
+        "years": years,
+        "pair_col": pair_col,
+        "group_order": level_order(stats[group_col], group_order),
+        "pair_offset": pair_offset,
+    }
+    dots = None if values_df is None else range_dot_positions(values_df, **place)
+    return range_bars_panel(
+        ax,
+        range_bar_positions(stats, **place),
+        years=years,
+        pair_col=pair_col,
+        group_col=group_col,
+        values_df=dots,
+        **draw,
+    )
+
+
+def _ranges(ax):
+    """(lo, hi) of every range line, in drawing order: group by group, left to right."""
+    return [tuple(line.get_ydata()) for line in ax.lines]
 
 
 def test_pair_col_names_the_column_that_tells_the_two_bars_apart():
     fig, ax = plt.subplots()
-    out = range_bars_panel(ax, _STATS, values_df=_VALUES, **_KW)
+    out = _range_bars(ax, _STATS, values_df=_VALUES, **_KW)
     assert out is ax
     # two groups x two bars: one range line each
     assert len(ax.lines) == 4
-    assert [t.get_text() for t in ax.get_xticklabels()] == ["1", "2"]  # as the rows list them
+    assert _ranges(ax) == _GROUP_1 + _GROUP_2  # as the rows list them
+    assert [line.get_xdata()[0] for line in ax.lines] == pytest.approx([-0.21, 0.21, 0.79, 1.21])
     plt.close(fig)
 
 
 def test_the_groups_run_in_the_rows_order_and_nothing_is_ranked():
     # group 2 has the larger treated median (6 against 3): listed first, it is drawn first
     fig, ax = plt.subplots()
-    range_bars_panel(ax, _STATS.iloc[::-1], **_KW)
-    assert [t.get_text() for t in ax.get_xticklabels()] == ["2", "1"]
+    _range_bars(ax, _STATS.iloc[::-1], **_KW)
+    assert _ranges(ax) == _GROUP_2 + _GROUP_1
     plt.close(fig)
 
 
-def test_group_order_orders_the_groups_leaves_out_the_unlisted_and_refuses_the_unknown():
+def test_group_order_orders_the_groups_and_leaves_out_the_unlisted():
     fig, ax = plt.subplots()
-    range_bars_panel(ax, _STATS, group_order=[2, 1], **_KW)
-    assert [t.get_text() for t in ax.get_xticklabels()] == ["2", "1"]
+    _range_bars(ax, _STATS, group_order=[2, 1], **_KW)
+    assert _ranges(ax) == _GROUP_2 + _GROUP_1
     plt.close(fig)
     fig, ax = plt.subplots()
-    range_bars_panel(ax, _STATS, group_order=[2], **_KW)
-    assert [t.get_text() for t in ax.get_xticklabels()] == ["2"]
-    assert len(ax.lines) == 2  # one group's two range lines
-    with pytest.raises(ValueError, match=r"no rows for: \[7\]"):
-        range_bars_panel(ax, _STATS, group_order=[2, 7], **_KW)
+    _range_bars(ax, _STATS, group_order=[2], **_KW)
+    assert _ranges(ax) == _GROUP_2  # one group's two range lines
+    plt.close(fig)
+
+
+def test_the_range_bars_painter_draws_each_bar_at_the_position_in_its_row():
+    placed = _STATS.assign(position=[5.0, 6.5, 20.0, 21.0])  # no helper: the caller's own places
+    fig, ax = plt.subplots()
+    range_bars_panel(ax, placed, years=("control", "treated"), pair_col="arm")
+    assert [line.get_xdata().tolist() for line in ax.lines] == [
+        [5.0] * 2,
+        [6.5] * 2,
+        [20.0] * 2,
+        [21.0] * 2,
+    ]
+    assert _ranges(ax) == _GROUP_1 + _GROUP_2
+    for moved in ("group_order", "pair_offset", "seed"):
+        with pytest.raises(TypeError, match=moved):
+            range_bars_panel(ax, placed, years=("control", "treated"), pair_col="arm", **{moved: 1})
+    plt.close(fig)
+
+
+def test_the_unit_dots_are_drawn_where_their_rows_say_in_their_bars_colour():
+    placed = range_bar_positions(_STATS, **_KW).assign(region=["s", "s", "n", "n"])
+    dots = _VALUES.assign(position=[0.1, 0.2, 0.3, 0.4, 0.5, 0.6])
+    fig, ax = plt.subplots()
+    range_bars_panel(
+        ax,
+        placed,
+        years=("control", "treated"),
+        pair_col="arm",
+        group_col="gid",
+        color_by="region",
+        colors={"s": "blue", "n": "red"},
+        values_df=dots,
+        dot_alpha=1.0,
+    )
+    drawn = [c for c in ax.collections if isinstance(c, PathCollection) and c.get_sizes()[0] == 3]
+    assert [np.asarray(c.get_offsets()).tolist() for c in drawn] == [
+        [[0.1, 2.0]],  # group 1, control
+        [[0.2, 3.0], [0.3, 4.0]],  # group 1, treated
+        [[0.4, 2.5], [0.5, 3.5]],  # group 2, control
+        [[0.6, 6.0]],  # group 2, treated
+    ]
+    faces = [tuple(c.get_facecolor()[0]) for c in drawn]
+    assert faces[1] == (0.0, 0.0, 1.0, 1.0)  # the treated bar's colour, by its row's region
+    assert faces[3] == (1.0, 0.0, 0.0, 1.0)
+    assert faces[0] == faces[2]  # the control bars' grey
+    with pytest.raises(ValueError, match="values_df needs group_col"):
+        range_bars_panel(ax, placed, years=("control", "treated"), pair_col="arm", values_df=dots)
     plt.close(fig)
 
 
@@ -75,7 +172,7 @@ def test_a_caller_sorts_by_region_then_size_and_color_by_colours_each_region():
     )
     end = stats[stats["arm"] == "treated"].sort_values(["region", "med"], ascending=[True, False])
     fig, ax = plt.subplots()
-    range_bars_panel(
+    _range_bars(
         ax,
         stats,
         group_order=end["gid"].tolist(),
@@ -83,38 +180,40 @@ def test_a_caller_sorts_by_region_then_size_and_color_by_colours_each_region():
         colors={"north": "red", "south": "blue"},
         **_KW,
     )
-    assert [t.get_text() for t in ax.get_xticklabels()] == ["2", "1", "3"]  # north, then south
     treated = [line.get_color() for line in ax.lines[1::2]]  # each group's second bar
     assert treated == ["red", "blue", "blue"]
     plt.close(fig)
 
 
-def test_a_frame_without_the_name_column_is_labelled_by_group_id():
-    # before pair_col/name_col were options, a frame without "group_name" raised a KeyError
+def test_the_range_bars_painter_names_no_tick_and_labels_no_axis():
     fig, ax = plt.subplots()
-    range_bars_panel(ax, _STATS, **_KW)
-    assert [t.get_text() for t in ax.get_xticklabels()] == ["1", "2"]
+    _range_bars(ax, _STATS, **_KW)
+    assert isinstance(ax.xaxis.get_major_locator(), AutoLocator)
+    assert (ax.get_xlabel(), ax.get_ylabel()) == ("", "")
+    for gone in ({"name_col": "label"}, {"ylabel": "years"}):
+        with pytest.raises(TypeError, match=next(iter(gone))):
+            _range_bars(ax, _STATS, **gone, **_KW)
     plt.close(fig)
 
 
-def test_name_col_names_the_ticks_and_the_painter_styles_none_of_them():
-    fig, (plain, drawn) = plt.subplots(1, 2)
-    plain.set_xticks([0, 1], ["a", "b"])
-    range_bars_panel(drawn, _STATS, name_col="label", **_KW)
-    ticks = drawn.get_xticklabels()
-    assert [t.get_text() for t in ticks] == ["one", "two"]
-    assert list(drawn.get_xticks()) == [0, 1]
-    untouched = plain.get_xticklabels()[0]
-    assert ticks[0].get_rotation() == untouched.get_rotation() == 0
-    assert ticks[0].get_fontsize() == untouched.get_fontsize()
-    plt.close(fig)
+def test_plot_range_bars_names_the_groups_and_labels_the_axis_it_makes():
+    named = plot_range_bars(_STATS, name_col="label", ylabel="years", **_KW)
+    assert [t.get_text() for t in named.get_xticklabels()] == ["one", "two"]
+    assert list(named.get_xticks()) == [0, 1]
+    assert named.get_ylabel() == "years"
+    plt.close(named.figure)
+    # a frame without the name column is named by the group ids, in the order drawn
+    by_id = plot_range_bars(_STATS, group_order=[2, 1], **_KW)
+    assert [t.get_text() for t in by_id.get_xticklabels()] == ["2", "1"]
+    assert by_id.get_ylabel() == ""
+    plt.close(by_id.figure)
 
 
 def test_the_painter_sets_no_limit_and_no_scale():
     fig, (linear, log2) = plt.subplots(1, 2)
     log2.set_yscale("log", base=2)  # whoever makes the Axes sets its scale
     for ax in (linear, log2):
-        range_bars_panel(ax, _STATS, values_df=_VALUES, **_KW)
+        _range_bars(ax, _STATS, values_df=_VALUES, **_KW)
         assert ax.get_autoscalex_on()
         assert ax.get_autoscaley_on()
     assert linear.get_yscale() == "linear"
@@ -125,17 +224,17 @@ def test_the_painter_sets_no_limit_and_no_scale():
 
 def test_the_values_are_drawn_as_given_and_relative_is_not_an_option():
     fig, ax = plt.subplots()
-    range_bars_panel(ax, _STATS, **_KW)
+    _range_bars(ax, _STATS, **_KW)
     ends = [tuple(line.get_ydata()) for line in ax.lines]
     assert ends == [(1.0, 3.0), (2.0, 5.0), (2.0, 4.0), (3.0, 9.0)]  # lo to hi, undivided
     with pytest.raises(TypeError, match="relative"):
-        range_bars_panel(ax, _STATS, **{**_KW, "relative": True})
+        _range_bars(ax, _STATS, **{**_KW, "relative": True})
     plt.close(fig)
 
 
 def test_bar_styles_reach_the_marks():
     fig, ax = plt.subplots()
-    range_bars_panel(
+    _range_bars(
         ax,
         _STATS,
         values_df=_VALUES,
@@ -161,15 +260,6 @@ def test_bar_styles_reach_the_marks():
     plt.close(fig)
 
 
-def test_ylabel_labels_the_y_axis_and_none_leaves_it_bare():
-    fig, (named, bare) = plt.subplots(1, 2)
-    range_bars_panel(named, _STATS, ylabel="years", **_KW)
-    range_bars_panel(bare, _STATS, **_KW)
-    assert named.get_ylabel() == "years"
-    assert bare.get_ylabel() == ""
-    plt.close(fig)
-
-
 # ---------------------------------------------------------------------------
 # bars_panel
 # ---------------------------------------------------------------------------
@@ -186,6 +276,43 @@ _PARTS = pd.DataFrame(
 _BARS = {"x": "country", "value": "value", "hue": "part"}
 
 
+def _bars(
+    ax,
+    df,
+    *,
+    x,
+    value,
+    hue=None,
+    x_order=None,
+    hue_order=None,
+    arrangement="stacked",
+    width=0.8,
+    offset=0.0,
+    base=None,
+    lo=None,
+    hi=None,
+    **draw,
+):
+    """A caller's two steps: place the bars, then paint them."""
+    placed = bar_positions(
+        df,
+        x=x,
+        value=value,
+        hue=hue,
+        x_order=x_order,
+        hue_order=hue_order,
+        arrangement=arrangement,
+        width=width,
+        offset=offset,
+        base=base,
+        interval=None if lo is None else (lo, hi),
+    )
+    interval = None if lo is None else ("interval_lo", "interval_hi")
+    return bars_panel(
+        ax, placed, value=value, hue=hue, hue_order=hue_order, interval=interval, **draw
+    )
+
+
 def _boxes(ax):
     """(x, y, width, height) of every bar, one list per series, in drawing order."""
     return [
@@ -196,7 +323,7 @@ def _boxes(ax):
 
 def test_stacked_bars_pile_positive_values_up_and_negative_values_down():
     fig, ax = plt.subplots()
-    assert bars_panel(ax, _PARTS, **_BARS) is ax
+    assert _bars(ax, _PARTS, **_BARS) is ax
     x_bars, y_bars, z_bars = _boxes(ax)
     # A: x 0..1, y 1..3, z 0..-0.5; B: x 0..3, y 0..-1, z 3..3.5
     assert [(b[1], b[3]) for b in x_bars] == [(0.0, 1.0), (0.0, 3.0)]
@@ -204,15 +331,13 @@ def test_stacked_bars_pile_positive_values_up_and_negative_values_down():
     assert [(b[1], b[3]) for b in z_bars] == [(0.0, -0.5), (3.0, 0.5)]
     # every bar fills the slot's width and is centred on the slot
     assert all(b[2] == pytest.approx(0.8) for b in x_bars + y_bars + z_bars)
-    assert [b[0] + b[2] / 2 for b in x_bars] == pytest.approx([0.0, 1.0])
-    assert [t.get_text() for t in ax.get_xticklabels()] == ["A", "B"]
-    assert list(ax.get_xticks()) == [0, 1]
+    assert [b[0] + b[2] / 2 for b in x_bars] == pytest.approx([0.0, 1.0])  # A at 0, B at 1
     plt.close(fig)
 
 
 def test_grouped_bars_sit_side_by_side_from_the_base():
     fig, ax = plt.subplots()
-    bars_panel(ax, _PARTS, arrangement="grouped", width=0.6, **_BARS)
+    _bars(ax, _PARTS, arrangement="grouped", width=0.6, **_BARS)
     x_bars, y_bars, z_bars = _boxes(ax)
     assert all(b[1] == 0.0 for b in x_bars + y_bars + z_bars)
     assert all(b[2] == pytest.approx(0.2) for b in x_bars + y_bars + z_bars)
@@ -225,21 +350,18 @@ def test_grouped_bars_sit_side_by_side_from_the_base():
 
 def test_horizontal_bars_run_along_x_with_the_categories_on_y():
     fig, ax = plt.subplots()
-    bars_panel(ax, _PARTS, horizontal=True, **_BARS)
+    _bars(ax, _PARTS, horizontal=True, **_BARS)
     x_bars, y_bars, _ = _boxes(ax)
     # (x, y, width, height): the value is the width, the stack start is x
     assert [(b[0], b[2]) for b in y_bars] == [(1.0, 2.0), (0.0, -1.0)]
-    assert [b[1] + b[3] / 2 for b in x_bars] == pytest.approx([0.0, 1.0])
-    assert [t.get_text() for t in ax.get_yticklabels()] == ["A", "B"]
-    assert not [t.get_text() for t in ax.get_xticklabels() if t.get_text() in ("A", "B")]
+    assert [b[1] + b[3] / 2 for b in x_bars] == pytest.approx([0.0, 1.0])  # A at y=0, B at y=1
     plt.close(fig)
 
 
 def test_orders_choose_and_arrange_what_is_drawn():
     fig, ax = plt.subplots()
-    bars_panel(ax, _PARTS, x_order=["B", "A", "C"], hue_order=["z", "x"], **_BARS)
+    _bars(ax, _PARTS, x_order=["B", "A", "C"], hue_order=["z", "x"], **_BARS)
     z_bars, x_bars = _boxes(ax)  # y is not listed: not drawn
-    assert [t.get_text() for t in ax.get_xticklabels()] == ["B", "A", "C"]
     # B is slot 0, A slot 1, the empty C slot has no bar; z is drawn first, so x stacks on it
     assert [(round(b[0] + b[2] / 2, 6), b[1], b[3]) for b in z_bars] == [
         (0.0, 0.0, 0.5),
@@ -255,15 +377,17 @@ def test_orders_choose_and_arrange_what_is_drawn():
 def test_default_orders_are_first_appearance_for_x_and_for_hue():
     df = _PARTS.iloc[::-1]  # B before A, z before x
     fig, ax = plt.subplots()
-    bars_panel(ax, df, **_BARS)
-    assert [t.get_text() for t in ax.get_xticklabels()] == ["B", "A"]
+    _bars(ax, df, **_BARS)
     assert [c.get_label() for c in ax.containers] == ["z", "y", "x"]
+    z_bars = _boxes(ax)[0]
+    # B is slot 0 (z = 0.5 there), A slot 1 (z = -0.5)
+    assert [(round(b[0] + b[2] / 2, 6), b[3]) for b in z_bars] == [(0.0, 0.5), (1.0, -0.5)]
     plt.close(fig)
 
 
 def test_colors_and_labels_are_per_series_and_reach_the_legend():
     fig, ax = plt.subplots()
-    bars_panel(
+    _bars(
         ax,
         _PARTS,
         colors={"x": "red", "y": "blue", "z": "green"},
@@ -288,11 +412,10 @@ def test_colors_and_labels_are_per_series_and_reach_the_legend():
 def test_bars_without_hue_are_one_series_in_one_colour():
     df = pd.DataFrame({"name": ["a", "b", "c"], "v": [1.0, np.nan, 3.0]})
     fig, ax = plt.subplots()
-    bars_panel(ax, df, x="name", value="v", colors="0.3", labels="all")
+    _bars(ax, df, x="name", value="v", colors="0.3", labels="all")
     (bars,) = _boxes(ax)
     assert [(round(b[0] + b[2] / 2, 6), b[3]) for b in bars] == [(0.0, 1.0), (2.0, 3.0)]  # no b bar
     assert ax.containers[0].get_label() == "all"
-    assert [t.get_text() for t in ax.get_xticklabels()] == ["a", "b", "c"]
     plt.close(fig)
 
 
@@ -304,7 +427,7 @@ def test_a_waterfall_is_bars_with_a_base_column():
     total = {"label": "total", "value": steps["value"].sum(), "base": 0.0, "kind": "total"}
     frame = pd.concat([steps, pd.DataFrame([total])], ignore_index=True)
     fig, ax = plt.subplots()
-    bars_panel(
+    _bars(
         ax,
         frame,
         x="label",
@@ -315,7 +438,6 @@ def test_a_waterfall_is_bars_with_a_base_column():
     )
     drawn = {round(b[0] + b[2] / 2, 6): (b[1], b[3]) for bars in _boxes(ax) for b in bars}
     assert drawn == {0.0: (0.0, 5.0), 1.0: (5.0, 2.0), 2.0: (7.0, -3.0), 3.0: (0.0, 4.0)}
-    assert [t.get_text() for t in ax.get_xticklabels()] == ["start", "gain", "loss", "total"]
     low, high = ax.get_ylim()
     assert low == 0.0  # bars from zero keep the axis on zero
     assert high > 7.0  # the step down from the top (start 7) leaves the margin above it
@@ -325,7 +447,7 @@ def test_a_waterfall_is_bars_with_a_base_column():
 def test_floating_bars_do_not_pin_the_axis_limit_on_either_orientation():
     df = pd.DataFrame({"name": ["a", "b"], "value": [-2.0, 1.0], "base": [5.0, 1.0]})
     fig, ax = plt.subplots()
-    bars_panel(ax, df, x="name", value="value", base="base", horizontal=True)
+    _bars(ax, df, x="name", value="value", base="base", horizontal=True)
     low, high = ax.get_xlim()
     assert low < 1.0 and high > 5.0  # a margin beyond both extreme starts
     plt.close(fig)
@@ -333,7 +455,7 @@ def test_floating_bars_do_not_pin_the_axis_limit_on_either_orientation():
 
 def test_intervals_are_drawn_at_each_bars_end_shifted_by_the_stack():
     fig, ax = plt.subplots()
-    bars_panel(ax, _PARTS, hue_order=["x", "y"], lo="lo", hi="hi", **_BARS)
+    _bars(ax, _PARTS, hue_order=["x", "y"], lo="lo", hi="hi", **_BARS)
     x_ends, y_ends = [
         sorted((seg[0][0], seg[0][1], seg[1][1]) for seg in c.get_segments())
         for c in ax.collections
@@ -348,7 +470,7 @@ def test_intervals_are_drawn_at_each_bars_end_shifted_by_the_stack():
 
 def test_interval_style_passes_to_interval_bars_and_follows_the_orientation():
     fig, ax = plt.subplots()
-    bars_panel(
+    _bars(
         ax,
         _PARTS,
         hue_order=["x"],
@@ -374,7 +496,7 @@ def test_interval_style_passes_to_interval_bars_and_follows_the_orientation():
 def test_a_bar_without_an_interval_gets_none():
     df = _PARTS[_PARTS["part"] == "x"].assign(lo=[0.8, np.nan])
     fig, ax = plt.subplots()
-    bars_panel(ax, df, x="country", value="value", lo="lo", hi="hi")
+    _bars(ax, df, x="country", value="value", lo="lo", hi="hi")
     (segments,) = [c for c in ax.collections if isinstance(c, LineCollection)]
     assert len(segments.get_segments()) == 1
     plt.close(fig)
@@ -382,7 +504,7 @@ def test_a_bar_without_an_interval_gets_none():
 
 def test_value_fmt_writes_each_bars_value():
     fig, ax = plt.subplots()
-    bars_panel(
+    _bars(
         ax,
         _PARTS,
         arrangement="grouped",
@@ -400,26 +522,46 @@ def test_value_fmt_writes_each_bars_value():
 def test_two_calls_with_offsets_put_two_stacks_in_each_slot():
     fig, ax = plt.subplots()
     for shift in (-0.2, 0.2):
-        bars_panel(ax, _PARTS, hue_order=["x"], width=0.4, offset=shift, **_BARS)
+        _bars(ax, _PARTS, hue_order=["x"], width=0.4, offset=shift, **_BARS)
     first, second = _boxes(ax)
     assert [b[0] + b[2] / 2 for b in first] == pytest.approx([-0.2, 0.8])
     assert [b[0] + b[2] / 2 for b in second] == pytest.approx([0.2, 1.2])
     assert all(b[2] == pytest.approx(0.4) for b in first + second)
-    assert list(ax.get_xticks()) == [0, 1]  # the ticks stay on the slots
     plt.close(fig)
 
 
-def test_slots_are_named_and_the_tick_style_is_left_to_the_caller():
+def test_the_bars_painter_names_no_tick_and_labels_no_axis():
     fig, ax = plt.subplots()
-    untouched = ax.get_xticklabels()[0].get_fontsize()
-    bars_panel(ax, _PARTS, xlabel="country", ylabel="v", **_BARS)
+    _bars(ax, _PARTS, **_BARS)
+    assert isinstance(ax.xaxis.get_major_locator(), AutoLocator)
+    assert (ax.get_xlabel(), ax.get_ylabel()) == ("", "")
+    for gone in ({"xlabel": "country"}, {"ylabel": "v"}):
+        with pytest.raises(TypeError, match=next(iter(gone))):
+            _bars(ax, _PARTS, **gone, **_BARS)
+    plt.close(fig)
+
+
+def test_a_cell_names_the_slots_with_category_ticks():
+    spec = grid(
+        (1, 1),
+        [
+            cell(
+                (0, 0),
+                paint(bars_panel, bar_positions(_PARTS, **_BARS), value="value", hue="part"),
+                name="bars",
+                xticks=category_ticks(level_order(_PARTS["country"]), rotation=45, ha="right"),
+                xlabel="country",
+                ylabel="v",
+            )
+        ],
+    )
+    fig = panel_grid(spec, figsize=(3, 3))
+    ax = fig.axes_by_name["bars"]
+    assert [t.get_text() for t in ax.get_xticklabels()] == ["A", "B"]
+    assert list(ax.get_xticks()) == [0, 1]
     tick = ax.get_xticklabels()[0]
-    assert (tick.get_rotation(), tick.get_fontsize(), tick.get_ha()) == (0.0, untouched, "center")
-    assert all(t.get_text() for t in ax.get_xticklabels())  # the painter names its slots
+    assert (tick.get_rotation(), tick.get_ha()) == (45.0, "right")
     assert (ax.get_xlabel(), ax.get_ylabel()) == ("country", "v")
-    plt.setp(ax.get_xticklabels(), rotation=45, ha="right", fontsize=6)  # the caller's
-    tick = ax.get_xticklabels()[0]
-    assert (tick.get_rotation(), tick.get_fontsize(), tick.get_ha()) == (45.0, 6.0, "right")
     plt.close(fig)
 
 
@@ -427,12 +569,50 @@ def test_two_rows_for_one_bar_raise():
     df = pd.concat([_PARTS, _PARTS.iloc[[0]]], ignore_index=True)
     fig, ax = plt.subplots()
     with pytest.raises(ValueError, match="more than one row of 'x'"):
-        bars_panel(ax, df, **_BARS)
+        _bars(ax, df, **_BARS)
     plt.close(fig)
 
 
 def test_an_unknown_arrangement_raises():
     fig, ax = plt.subplots()
     with pytest.raises(ValueError, match="arrangement must be one of"):
-        bars_panel(ax, _PARTS, arrangement="dodged", **_BARS)
+        _bars(ax, _PARTS, arrangement="dodged", **_BARS)
+    plt.close(fig)
+
+
+def test_the_bars_painter_draws_each_bar_from_the_numbers_in_its_row():
+    rows = pd.DataFrame(
+        {
+            "position": [0.5, 3.0, 7.0],
+            "start": [1.0, -2.0, 0.0],
+            "value": [2.0, 4.0, np.nan],
+            "width": [0.4, 1.0, 0.2],
+        }
+    )
+    fig, ax = plt.subplots()
+    bars_panel(ax, rows, value="value")
+    (drawn,) = _boxes(ax)  # the row without a value draws no bar
+    assert drawn == pytest.approx([(0.3, 1.0, 0.4, 2.0), (2.5, -2.0, 1.0, 4.0)])
+    plt.close(fig)
+
+
+def test_start_none_is_from_zero_and_width_can_be_one_number_or_other_columns():
+    rows = pd.DataFrame(
+        {"at": [0.0, 1.0], "v": [2.0, 3.0], "from": [1.0, 1.0], "thick": [0.2, 0.6]}
+    )
+    fig, ax = plt.subplots()
+    bars_panel(ax, rows, value="v", position="at", start=None, width=0.5)
+    bars_panel(ax, rows, value="v", position="at", start="from", width="thick")
+    plain, named = _boxes(ax)
+    assert plain == pytest.approx([(-0.25, 0.0, 0.5, 2.0), (0.75, 0.0, 0.5, 3.0)])
+    assert named == pytest.approx([(-0.1, 1.0, 0.2, 2.0), (0.7, 1.0, 0.6, 3.0)])
+    plt.close(fig)
+
+
+def test_the_bars_painter_places_and_stacks_nothing():
+    placed = bar_positions(_PARTS, **_BARS)
+    fig, ax = plt.subplots()
+    for moved in ("x", "x_order", "arrangement", "offset", "base", "lo", "hi"):
+        with pytest.raises(TypeError, match=moved):
+            bars_panel(ax, placed, value="value", hue="part", **{moved: "country"})
     plt.close(fig)

@@ -2,14 +2,23 @@
 
 A figure is a tree of GridSpecs. Every position is explicit: we NEVER call
 ``tight_layout`` / ``constrained_layout``, and saving uses ``bbox_inches=None``
-(see :mod:`idd_figures.lib.io`). A cell holds a painter call, a nested grid, or a
-reserved slot (label / legend / colorbar / blank). Nesting uses
-``GridSpecFromSubplotSpec``. A map is a painter call like any other, built with
-``layouts.maps.map_cell`` (that module imports the geo stack; this one does not).
+(see :mod:`idd_figures.lib.io`). A cell holds a painter call, an ordered list of
+painter calls, a nested grid, or a reserved slot (label / legend / colorbar /
+blank). Nesting uses ``GridSpecFromSubplotSpec``. A map is a painter call like any
+other, built with ``layouts.maps.map_cell`` (that module imports the geo stack;
+this one does not).
+
+The layout has two levels. The grid places the Axes. The cell sets up its Axes
+and paints it, in this order: the scale, what the content asks for
+(``Paint.axes``; a map's extent), the values the caller passed to ``cell``
+(``xlim``, ``ylim``, ``xticks``, ``yticks``, ``xlabel``, ``ylabel``, ``grid``,
+``axes``), then each painter in turn, a painter's data being computed on the
+Axes first when it is given as ``on_axes(helper, ...)``. The caller chooses the
+values and names the painters; it does not hold the Axes.
 
 Build a tree with the small constructors (``grid``, ``cell``, ``paint``,
-``label``, ``legend``, ``colorbar``, ``blank``, ``inset``) and realise it with
-``panel_grid(spec, figsize=...)``. ``facet_grid`` is sugar that generates the
+``on_axes``, ``axes_call``, ``label``, ``legend``, ``colorbar``, ``blank``,
+``inset``) and realise it with ``panel_grid(spec, figsize=...)``. ``facet_grid`` is sugar that generates the
 common faceting trees (small-multiples / row x col) and calls ``panel_grid``;
 ``pair_grid`` does the same for a scatter matrix.
 
@@ -37,7 +46,9 @@ from matplotlib.gridspec import GridSpec, GridSpecFromSubplotSpec
 from idd_figures.lib.frames import level_order
 
 __all__ = [
+    "axes_call",
     "banded_grid",
+    "bin_legend_cell",
     "blank",
     "cell",
     "colorbar",
@@ -48,6 +59,7 @@ __all__ = [
     "inset",
     "label",
     "legend",
+    "on_axes",
     "paint",
     "pair_grid",
     "panel_grid",
@@ -73,16 +85,34 @@ def _sides(margins, what):
 
 # --- content nodes -----------------------------------------------------------
 @dataclass
+class AxesCall:
+    """One call of a method of the cell's Axes, made by the cell before it is painted."""
+
+    method: str  # "invert_yaxis", "tick_params", "xaxis.set_major_formatter", ...
+    args: tuple = ()
+    kwargs: dict = field(default_factory=dict)
+
+
+@dataclass
+class OnAxes:
+    """Data that ``helper(ax, data, **kwargs)`` computes on the cell's Axes for a painter."""
+
+    helper: Callable
+    data: Any = None
+    kwargs: dict = field(default_factory=dict)
+
+
+@dataclass
 class Paint:
     painter: Callable
-    data: Any
+    data: Any  # rows, or ``on_axes(...)``: rows a helper computes on the Axes first
     kwargs: dict = field(default_factory=dict)
     # What the content asks of its cell, for content that is not drawn on a plain Axes
-    # (a map: ``layouts.maps.map_cell``). The grid applies all three, so the caller of a
+    # (a map: ``layouts.maps.map_cell``). The grid applies all of it, so the caller of a
     # grid says nothing more for such a cell.
     projection: Any = None  # the Axes' projection, when the cell itself names none
-    aspect: Any = None  # set on the Axes after the painter, inside the cell (adjustable="box")
     preview: bool = False  # marks the Figure: ``io.save_figure`` names the file ``*_preview``
+    axes: list | None = None  # ``axes_call`` items the cell makes before painting (a map's extent)
 
 
 @dataclass
@@ -101,11 +131,23 @@ class Legend:
 class Colorbar:
     mappable: Any
     kwargs: dict = field(default_factory=dict)
+    # (left, bottom, width, height) in fractions of the cell: the bar is drawn in an Axes
+    # the layout makes there, inside the cell's own (frame off). None: the bar fills the cell.
+    inset: Any = None
+    bar_calls: list | None = None  # ``axes_call`` items made on the matplotlib Colorbar
 
 
 @dataclass
 class Blank:
     pass
+
+
+@dataclass
+class _OpenLimits:
+    """A cell's limits that leave one end to the data, set once the tree is painted."""
+
+    xlim: Any = None
+    ylim: Any = None
 
 
 @dataclass
@@ -122,6 +164,16 @@ class Cell:
     # the Axes is created, before the cell is painted: a painter never sets a scale.
     xscale: Any = None
     yscale: Any = None
+    # The values the caller chooses for the Axes; the cell puts them on before it paints
+    # (see ``cell``). None leaves matplotlib's own.
+    xlim: Any = None
+    ylim: Any = None
+    xticks: Any = None
+    yticks: Any = None
+    xlabel: Any = None
+    ylabel: Any = None
+    grid: Any = None
+    axes: list | None = None
 
 
 @dataclass
@@ -143,11 +195,65 @@ def grid(shape, cells, **kw):
 
 
 def cell(at, content, **kw):
+    """A cell of a grid at ``at`` (row, column; either may be a slice) holding ``content``.
+
+    ``content`` is ``paint(...)``, a list of them (painted in that order on the
+    cell's one Axes), a nested ``grid``, or ``label`` / ``legend`` / ``colorbar`` /
+    ``blank``. ``name`` names the Axes in ``fig.axes_by_name``; ``projection``,
+    ``sharex`` / ``sharey`` (the name of the cell to share with), ``title`` and
+    ``title_kwargs`` are the Axes' own.
+
+    The values the caller chooses for the Axes are given here, and the cell puts
+    them on before it paints, so that a painter finds them set and sets none:
+
+    - ``xscale`` / ``yscale``: a scale name, or a dict of ``Axes.set_xscale`` arguments.
+    - ``xlim`` / ``ylim``: ``(low, high)``, or a dict of ``Axes.set_xlim`` arguments.
+      A limit that gives one end (``(0, None)``, ``{"bottom": 0}``) leaves the
+      other to the data, which is known only once the painters have run: the
+      cell sets such a limit after every painter of the figure, so a painter and
+      rows computed on the Axes (``on_axes``) do not find it set.
+    - ``xticks`` / ``yticks``: the tick positions, or a dict of ``Axes.set_xticks``
+      arguments (``{"ticks": [0, 1], "labels": ["a", "b"], "rotation": 45}``;
+      :func:`idd_figures.lib.helpers.ticks.category_ticks` makes the one that names
+      categories).
+    - ``xlabel`` / ``ylabel``: the text, or a dict of ``Axes.set_xlabel`` arguments.
+    - ``grid``: True or False, or a dict of ``Axes.grid`` arguments.
+    - ``axes``: a list of ``axes_call(...)`` for anything else the Axes can be told
+      (``axes_call("invert_yaxis")``, ``axes_call("margins", x=0)``), made in order
+      after the values above.
+    """
     return Cell(at=at, content=content, **kw)
 
 
 def paint(painter, data, **kwargs):
+    """One painter call as (part of) a cell's content: ``painter(ax, data, **kwargs)``.
+
+    ``data`` is the painter's rows, or ``on_axes(helper, rows, ...)`` when they are
+    computed on the cell's Axes first.
+    """
     return Paint(painter, data, kwargs)
+
+
+def on_axes(helper, data=None, **kwargs):
+    """Rows for a painter that ``helper(ax, data, **kwargs)`` computes on the cell's Axes.
+
+    For math that needs the Axes as the layout made it (its limits, its size in
+    pixels): the cell runs the helper after it has set the caller's values and
+    just before the painter, and hands the painter the result.
+    ``paint(scatter_panel, on_axes(beeswarm_positions, rows, category="group",
+    value="value"), **BEESWARM_DOTS)`` is a beeswarm. In a ``facet_grid`` layer,
+    ``data=None`` stands for the panel's rows.
+    """
+    return OnAxes(helper, data, kwargs)
+
+
+def axes_call(method, *args, **kwargs):
+    """A call the cell makes on its Axes before painting: ``ax.<method>(*args, **kwargs)``.
+
+    ``method`` is the method's name, dotted for a method of one of the Axes'
+    parts (``"xaxis.set_major_formatter"``). The items of a cell's ``axes`` list.
+    """
+    return AxesCall(method, args, kwargs)
 
 
 def label(text, **kw):
@@ -158,12 +264,112 @@ def legend(handles=None, **kw):
     return Legend(handles, kw)
 
 
-def colorbar(mappable, **kw):
-    return Colorbar(mappable, kw)
+def colorbar(mappable, *, inset=None, bar_calls=None, **kw):
+    """A colour bar as the content of a cell: ``fig.colorbar(mappable, cax=<Axes>, **kw)``.
+
+    The bar fills the cell's Axes. With ``inset=(left, bottom, width, height)``
+    (fractions of the cell) the layout makes an Axes there, inside the cell's
+    own, and draws the bar in it, so that the bar's ticks and label have the
+    rest of the cell; the cell's own Axes then has its frame off and holds the
+    bar's as ``child_axes[0]``. ``bar_calls`` is a list of ``axes_call(...)``
+    made, in order, on the ``Colorbar`` matplotlib returns, for what
+    ``fig.colorbar`` takes no argument for (``axes_call("set_ticklabels",
+    labels, fontsize=8)``, ``axes_call("outline.set_linewidth", 0.5)``,
+    ``axes_call("ax.tick_params", labelsize=8)``).
+    """
+    return Colorbar(mappable, kw, inset=inset, bar_calls=bar_calls)
 
 
 def blank():
     return Blank()
+
+
+def bin_legend_cell(
+    *,
+    colors=None,
+    labels=None,
+    mappable=None,
+    use_colorbar=False,
+    orientation="horizontal",
+    edgecolor="black",
+    edge_lw=0.5,
+    fontsize=10,
+    spacing=0.01,
+    margin=0.05,
+    bin_bottom=0.45,
+    bin_top=0.85,
+    label_gap=0.08,
+    cbar_label=None,
+    cbar_label_fontsize=None,
+    ticks=None,
+):
+    """A bin legend, or a colour bar in the same rectangle, as the content of a cell.
+
+    Discrete (the default): the swatches of ``colors`` with ``labels`` beneath.
+    It is the two calls a caller can also write out, with what the painter asks
+    of its cell (an Axes with the frame and the ticks off) attached::
+
+        paint(bin_legend_panel, bin_swatches(colors, labels, margin=..., ...),
+              edgecolor=..., edge_lw=..., fontsize=...)       # + axes_call("axis", "off")
+
+    ``margin``, ``spacing``, ``bin_bottom``, ``bin_top`` and ``label_gap`` are
+    fractions of the cell (:func:`idd_figures.lib.helpers.legend.bin_swatches`).
+
+    ``use_colorbar=True``: a colour bar of ``mappable`` that fills exactly the
+    rectangle the swatches would (``margin`` to ``1 - margin`` wide,
+    ``bin_bottom`` to ``bin_top`` tall), so a continuous ramp matches the binned
+    legend and the same knobs move both. It is a ``colorbar(mappable,
+    inset=...)`` cell: the layout makes the bar's Axes. ``ticks`` pins the tick
+    POSITIONS (data units, e.g. natural-unit ticks on a log norm) and ``labels``
+    then relabels exactly those positions; ``cbar_label`` is the bar's label
+    (``cbar_label_fontsize``, else ``fontsize``); ``edge_lw`` is its outline's
+    width.
+    """
+    if use_colorbar:
+        if mappable is None:
+            msg = "use_colorbar=True requires mappable="
+            raise ValueError(msg)
+        calls = [axes_call("outline.set_linewidth", edge_lw)]
+        if ticks is not None:
+            calls.append(axes_call("set_ticks", list(ticks)))
+        if labels is not None:
+            calls.append(axes_call("set_ticklabels", labels, fontsize=fontsize))
+        else:  # keep the automatic numeric ticks, at this size
+            calls.append(axes_call("ax.tick_params", labelsize=fontsize))
+        if cbar_label:
+            calls.append(
+                axes_call("set_label", cbar_label, fontsize=cbar_label_fontsize or fontsize)
+            )
+        return Colorbar(
+            mappable,
+            {"orientation": orientation},
+            inset=(margin, bin_bottom, 1 - 2 * margin, bin_top - bin_bottom),
+            bar_calls=calls,
+        )
+    if ticks is not None:
+        msg = "ticks= applies to the colorbar mode; discrete legends label bins via labels="
+        raise ValueError(msg)
+    if colors is None:
+        msg = "discrete legend requires colors="
+        raise ValueError(msg)
+    from idd_figures.lib.helpers.legend import bin_swatches
+    from idd_figures.lib.painters.legend import bin_legend_panel
+
+    swatches = bin_swatches(
+        colors,
+        labels,
+        spacing=spacing,
+        margin=margin,
+        bin_bottom=bin_bottom,
+        bin_top=bin_top,
+        label_gap=label_gap,
+    )
+    return Paint(
+        bin_legend_panel,
+        swatches,
+        {"edgecolor": edgecolor, "edge_lw": edge_lw, "fontsize": fontsize},
+        axes=[axes_call("axis", "off")],
+    )
 
 
 def inset(content, *, left=0.0, right=1.0, bottom=0.0, top=1.0, name=None):
@@ -259,22 +465,102 @@ def _declare_scale(ax, axis, scale, declared):
     declared[ax, axis] = scale
 
 
+def _paints(content):
+    """The painter calls of a cell's content, in order; None when it holds no painter call."""
+    if isinstance(content, Paint):
+        return [content]
+    if isinstance(content, (list, tuple)):
+        strangers = [item for item in content if not isinstance(item, Paint)]
+        if strangers or not content:
+            msg = (
+                "a cell's content given as a list is one or more paint(...) calls; got "
+                f"{[type(item).__name__ for item in content]}"
+            )
+            raise TypeError(msg)
+        return list(content)
+    return None
+
+
 def _cell_projection(c):
     """The projection of a cell's Axes: the cell's own, else the one its content asks for."""
-    if c.projection is None and isinstance(c.content, Paint):
-        return c.content.projection
+    if c.projection is None:
+        for item in _paints(c.content) or ():
+            if item.projection is not None:
+                return item.projection
     return c.projection
 
 
-def _paint_cell(fig, ax, content):
-    """Run a cell's painter, then give the cell what its content asks for besides: its
-    aspect (after the painter, because a geopandas plot resets an Axes' aspect) and the
-    Figure's preview mark."""
-    content.painter(ax, content.data, **content.kwargs)
-    if content.aspect is not None:
-        ax.set_aspect(content.aspect, adjustable="box")
-    if content.preview:
-        fig._idd_preview = True  # noqa: SLF001 -- own convention, read by io.save_figure
+def _make_calls(ax, calls):
+    """Make the ``axes_call`` items of ``calls`` on ``ax`` (an Axes, or a Colorbar), in order."""
+    for call in calls or ():
+        if not isinstance(call, AxesCall):
+            msg = f"axes= and bar_calls= take a list of axes_call(...); got {type(call).__name__}"
+            raise TypeError(msg)
+        target = ax
+        *parts, name = call.method.split(".")
+        for part in parts:
+            target = getattr(target, part)
+        getattr(target, name)(*call.args, **call.kwargs)
+
+
+def _set_value(setter, value, *, spread=False):
+    """Call an Axes setter with a cell's value: a dict is its keyword arguments, and with
+    ``spread`` a pair is its two positional arguments; None calls nothing."""
+    if value is None:
+        return
+    if isinstance(value, dict):
+        setter(**value)
+    elif spread:
+        setter(*value)
+    else:
+        setter(value)
+
+
+_ENDS = ("left", "right", "bottom", "top", "xmin", "xmax", "ymin", "ymax")
+
+
+def _open(limit):
+    """Whether a limit leaves one end to the data: a pair with a None, or a dict with one end."""
+    if limit is None:
+        return False
+    if isinstance(limit, dict):
+        return sum(limit.get(end) is not None for end in _ENDS) == 1
+    return any(end is None for end in limit)
+
+
+def _set_cell_values(ax, c, paints):
+    """Put on ``ax`` what the content asks of its cell, then the caller's values.
+
+    A limit with an open end waits until the tree is painted (:class:`_OpenLimits`):
+    set now, it would switch the axis' autoscaling off and leave the open end at
+    matplotlib's default instead of at the data's.
+    """
+    for item in paints or ():
+        _make_calls(ax, item.axes)
+    if not _open(c.xlim):
+        _set_value(ax.set_xlim, c.xlim, spread=True)
+    if not _open(c.ylim):
+        _set_value(ax.set_ylim, c.ylim, spread=True)
+    _set_value(ax.set_xticks, c.xticks)
+    _set_value(ax.set_yticks, c.yticks)
+    _set_value(ax.set_xlabel, c.xlabel)
+    _set_value(ax.set_ylabel, c.ylabel)
+    _set_value(ax.grid, c.grid)
+    _make_calls(ax, c.axes)
+
+
+def _paint_cell(fig, ax, paints):
+    """Run a cell's painters in order, then mark the Figure when the content is a
+    preview. Rows given as ``on_axes(...)`` are computed on the Axes here, the limits
+    and the size of the Axes being final by now."""
+    for content in paints:
+        data = content.data
+        if isinstance(data, OnAxes):
+            data = data.helper(ax, data.data, **data.kwargs)
+        content.painter(ax, data, **content.kwargs)
+    for content in paints:
+        if content.preview:
+            fig._idd_preview = True  # noqa: SLF001 -- own convention, read by io.save_figure
 
 
 def _realize(node, fig, parent_spec, registry, deferred, declared):
@@ -306,9 +592,14 @@ def _realize(node, fig, parent_spec, registry, deferred, declared):
             registry[c.name] = ax
         _declare_scale(ax, "x", c.xscale, declared)
         _declare_scale(ax, "y", c.yscale, declared)
+        paints = _paints(content)
+        _set_cell_values(ax, c, paints)
 
-        if isinstance(content, Paint):
-            _paint_cell(fig, ax, content)
+        if _open(c.xlim) or _open(c.ylim):
+            late = _OpenLimits(c.xlim if _open(c.xlim) else None, c.ylim if _open(c.ylim) else None)
+            deferred.append((ax, late))
+        if paints is not None:
+            _paint_cell(fig, ax, paints)
         elif isinstance(content, Label):
             kw = dict(content.kwargs)
             ax.axis("off")
@@ -321,10 +612,11 @@ def _realize(node, fig, parent_spec, registry, deferred, declared):
                 transform=ax.transAxes,
                 **kw,
             )
-        elif isinstance(content, Legend):
-            ax.axis("off")
-            deferred.append((ax, content))
-        elif isinstance(content, Colorbar):
+        elif isinstance(content, (Legend, Colorbar)):
+            # a colour bar with an inset is drawn in an Axes made inside this one
+            # (_draw_deferred), which then shows no frame of its own
+            if isinstance(content, Legend) or content.inset is not None:
+                ax.axis("off")
             deferred.append((ax, content))
 
         if c.title:
@@ -332,10 +624,19 @@ def _realize(node, fig, parent_spec, registry, deferred, declared):
 
 
 def _draw_deferred(fig, deferred):
-    """Draw the legend and colour-bar cells, in tree order, after all painters."""
+    """After all painters: set the limits with an open end, then draw the legend and
+    colour-bar cells, in tree order."""
     for ax, content in deferred:
+        if isinstance(content, _OpenLimits):
+            _set_value(ax.set_xlim, content.xlim, spread=True)
+            _set_value(ax.set_ylim, content.ylim, spread=True)
+    for ax, content in deferred:
+        if isinstance(content, _OpenLimits):
+            continue
         if isinstance(content, Colorbar):
-            fig.colorbar(content.mappable, cax=ax, **content.kwargs)
+            cax = ax if content.inset is None else ax.inset_axes(content.inset)
+            bar = fig.colorbar(content.mappable, cax=cax, **content.kwargs)
+            _make_calls(bar, content.bar_calls)
         elif isinstance(content.handles, tuple):
             handles, labels = content.handles
             ax.legend(handles, labels, **{"loc": "center", **content.kwargs})
@@ -348,14 +649,15 @@ def panel_grid(spec, *, figsize, fig=None):
     cells are retrievable afterwards via ``fig.axes_by_name`` (name -> Axes).
 
     A cell's ``xscale`` / ``yscale`` (a scale name such as ``"log"``, or a dict of
-    ``Axes.set_xscale`` arguments) is set on its Axes before its painter runs.
-    The scale belongs to the cell, as the projection does: painters draw on the
-    Axes they are given and do not set it. Cells that share an axis share its
-    scale; it is declared on the first of them.
+    ``Axes.set_xscale`` arguments) is set on its Axes before its painters run, and
+    so are its limits, ticks, axis labels and grid (see :func:`cell`). They belong
+    to the cell, as the projection does: painters draw on the Axes they are given
+    and set none of it. Cells that share an axis share its scale; it is declared
+    on the first of them.
 
     A cell whose content is a map (:func:`idd_figures.lib.layouts.maps.map_cell`)
-    gets the map projection, keeps the map's shape inside the cell and, for a
-    preview, marks the Figure, without the caller naming any of it.
+    gets the map projection, the map's extent and aspect and, for a preview, the
+    Figure's mark, without the caller naming any of it.
     """
     if fig is None:
         fig = plt.figure(figsize=figsize)
@@ -541,6 +843,36 @@ def _outer_labels(axes, places, *, sharex, sharey, tick_labels, xlabel, ylabel):
             ax.set_ylabel(ylabel if first else "")
 
 
+def _facet_content(painter, rows, kwargs):
+    """A facet panel's content: one painter call, or the calls of a list of layers.
+
+    A layer is ``(painter, kwargs)`` or ``(painter, kwargs, data)``, as in
+    :func:`idd_figures.lib.painters.layers.layers_panel`: without ``data`` it is
+    painted with the panel's rows; ``data`` is a frame, a function of the panel's
+    rows, or ``on_axes(helper, ...)`` (whose rows are the panel's when it names none).
+    """
+    if callable(painter):
+        return paint(painter, rows, **kwargs)
+    if kwargs:
+        msg = "panel_kwargs goes with one painter; with a list of layers each layer has its own"
+        raise ValueError(msg)
+    paints = []
+    for layer in painter:
+        if len(layer) == 2:
+            (drawer, options), data = layer, rows
+        elif len(layer) == 3:
+            drawer, options, data = layer
+            if isinstance(data, OnAxes):
+                data = OnAxes(data.helper, rows if data.data is None else data.data, data.kwargs)
+            elif callable(data):
+                data = data(rows)
+        else:
+            msg = f"a layer is (painter, kwargs) or (painter, kwargs, data); got {len(layer)} items"
+            raise ValueError(msg)
+        paints.append(paint(drawer, data, **options))
+    return paints
+
+
 def facet_grid(
     data,
     painter,
@@ -575,8 +907,19 @@ def facet_grid(
     panel_title_h=0.3,
     xscale=None,
     yscale=None,
+    xlim=None,
+    ylim=None,
+    xticks=None,
+    yticks=None,
+    grid=None,
+    axes=None,
 ):
     """Facet ``painter`` over the unique values of ``row`` and/or ``col``.
+
+    ``painter`` is one painter, called with each panel's rows and ``panel_kwargs``,
+    or a list of layers painted in order on each panel: ``(painter, kwargs)`` with
+    the panel's rows, or ``(painter, kwargs, data)`` with a frame, a function of the
+    panel's rows, or ``on_axes(helper, ...)`` for rows computed on the panel's Axes.
 
     With both ``row`` and ``col`` set, builds a ``len(row) x len(col)`` grid; with
     one set, wraps small-multiples into ``ncol`` columns. The facets are the
@@ -595,13 +938,15 @@ def facet_grid(
     shows its tick labels on the outer panel only (the default ``"all"`` leaves
     every panel's). ``xlabel`` is put under the bottom panel of each column and
     ``ylabel`` beside the first panel of each row; the other panels then have no
-    label on that axis, whatever the painter set. ``projection`` (stock name or a
+    label on that axis. ``projection`` (stock name or a
     projection object, e.g. a cartopy CRS) is applied to EVERY cell: required
     for facets of maps/ternaries, incompatible with axis sharing. ``xscale`` /
     ``yscale`` (a scale name such as ``"log"``, or a dict of ``Axes.set_xscale``
     arguments) is every panel's axis scale, set before its painter runs; a
     callable ``info -> scale`` gives each panel its own (None leaves that
     panel's scale as it is, linear). Panels that share an axis share its scale.
+    ``xlim`` / ``ylim``, ``xticks`` / ``yticks``, ``grid`` and ``axes`` are every
+    panel's values as :func:`cell` takes them, or a callable ``info -> value``.
 
     Size. By default the figure is ``figsize`` ((12, 8) when None) with
     ``margins`` in figure fractions. With ``panel=(width, height)`` every panel
@@ -643,7 +988,7 @@ def facet_grid(
     cells = [
         cell(
             (i, j),
-            paint(painter, panel_slice(data, info), **pk(info)),
+            _facet_content(painter, panel_slice(data, info), pk(info)),
             name=f"{i}_{j}",
             projection=projection,
             sharex=_share_with(sharex, i, j),
@@ -652,13 +997,19 @@ def facet_grid(
             title_kwargs=title_style,
             xscale=scale(xscale, info),
             yscale=scale(yscale, info),
+            xlim=scale(xlim, info),
+            ylim=scale(ylim, info),
+            xticks=scale(xticks, info),
+            yticks=scale(yticks, info),
+            grid=scale(grid, info),
+            axes=scale(axes, info),
         )
         for i, j, info in places
     ]
 
     bands = {"title": title, "legend": legend, "colorbar": colorbar}
     if panel is None and margins_in is None and not any(v is not None for v in bands.values()):
-        spec = grid(shape, cells, margins=margins, wspace=wspace, hspace=hspace)
+        spec = Grid(shape=shape, cells=cells, margins=margins, wspace=wspace, hspace=hspace)
         fig = panel_grid(spec, figsize=figsize or (12, 8))
     else:
         if margins is not None:
@@ -693,7 +1044,7 @@ def facet_grid(
                 - headroom,
             )
         fig = banded_grid(
-            grid(shape, cells, wspace=wspace, hspace=hspace),
+            Grid(shape=shape, cells=cells, wspace=wspace, hspace=hspace),
             body_size=body_size,
             title_h=title_h,
             legend_h=legend_h,
@@ -724,6 +1075,7 @@ def pair_grid(
     panel=(2.2, 2.2),
     scatter_kwargs=None,
     histogram_kwargs=None,
+    bins_kwargs=None,
     wspace=0.08,
     hspace=0.08,
     title=None,
@@ -734,9 +1086,12 @@ def pair_grid(
 
     The panel in row i and column j has ``columns[j]`` on x and ``columns[i]`` on
     y (:func:`painters.scatter.scatter_panel`); the diagonal is the column's
-    histogram (:func:`painters.histogram.histogram_panel`). ``scatter_kwargs``
-    and ``histogram_kwargs`` go to the two painters, over dots of size 6 at half
-    opacity and 20 bins. The panels of a column share x, and the scatters of a
+    histogram (:func:`painters.histogram.histogram_panel` of the bins that
+    :func:`helpers.histogram.histogram_bins` counts). ``scatter_kwargs`` and
+    ``histogram_kwargs`` go to the two painters, over dots of size 6 at half
+    opacity; ``bins_kwargs`` goes to the binning, over 20 bins. This function is
+    a figure made from a frame in one call, so it runs the binning that a caller
+    of ``panel_grid`` would run itself. The panels of a column share x, and the scatters of a
     row share y. Tick labels and axis labels (``labels[column]``, else the
     column's name) are on the bottom row and the first column only; a histogram
     has no y ticks, its height being a count, not the row's variable.
@@ -745,6 +1100,7 @@ def pair_grid(
     ``title`` band (see :func:`banded_grid`) and ``margins_in``. The panels are
     named ``"{i}_{j}"``. Returns the Figure.
     """
+    from idd_figures.lib.helpers.histogram import histogram_bins
     from idd_figures.lib.painters.histogram import histogram_panel
     from idd_figures.lib.painters.scatter import scatter_panel
 
@@ -752,14 +1108,16 @@ def pair_grid(
     text = {**{name: name for name in names}, **(labels or {})}
     n = len(names)
     dots = {"s_default": 6, "alpha": 0.5, **(scatter_kwargs or {})}
-    bars = {"bins": 20, **(histogram_kwargs or {})}
+    binning = {"bins": 20, **(bins_kwargs or {})}
+    bars = dict(histogram_kwargs or {})
     cells = []
     for i, y_name in enumerate(names):
         y_anchor = f"{i}_{1 if i == 0 else 0}"  # the row's first scatter
         for j, x_name in enumerate(names):
             name = f"{i}_{j}"
             if i == j:
-                content, sharey = paint(histogram_panel, data, value=x_name, **bars), None
+                counted = histogram_bins(data, value=x_name, **binning)
+                content, sharey = paint(histogram_panel, counted, **bars), None
             else:
                 content = paint(scatter_panel, data, x=x_name, y=y_name, **dots)
                 sharey = None if name == y_anchor else y_anchor

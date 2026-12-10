@@ -377,8 +377,11 @@ def guide_bar_cell_anatomy(
 
     Parameters are the real bin_legend_panel knobs; a changed call re-annotates.
     """
+    from matplotlib import cm
+    from matplotlib.colors import Normalize
+
     from idd_figures.lib.colors import binned_colormap
-    from idd_figures.lib.painters.legend import bin_legend_panel
+    from idd_figures.lib.layouts.grids import bin_legend_cell
 
     kn = {
         "margin": margin,
@@ -390,30 +393,23 @@ def guide_bar_cell_anatomy(
     _cmap, _norm, colors = binned_colormap([0, 25, 50, 75, 100], base_cmap="RdYlBu_r")
     labels = ["0-25", "25-50", "50-75", "75-100"]
 
-    def discrete(ax, _d=None):
-        return bin_legend_panel(ax, colors=colors, labels=labels, **kn)
-
-    def continuous(ax, _d=None):
-        from matplotlib import cm
-        from matplotlib.colors import Normalize
-
-        sm = cm.ScalarMappable(norm=Normalize(0, 100), cmap="RdYlBu_r")
-        sm.set_array([])
-        return bin_legend_panel(
-            ax,
-            mappable=sm,
-            use_colorbar=True,
-            cbar_label="cbar_label",
-            margin=kn["margin"],
-            bin_bottom=kn["bin_bottom"],
-            bin_top=kn["bin_top"],
-        )
+    sm = cm.ScalarMappable(norm=Normalize(0, 100), cmap="RdYlBu_r")
+    sm.set_array([])
+    discrete = bin_legend_cell(colors=colors, labels=labels, **kn)
+    continuous = bin_legend_cell(
+        mappable=sm,
+        use_colorbar=True,
+        cbar_label="cbar_label",
+        margin=kn["margin"],
+        bin_bottom=kn["bin_bottom"],
+        bin_top=kn["bin_top"],
+    )
 
     spec = grid(
         (1, 2),
         [
-            cell((0, 0), paint(discrete, None), name="disc", title="discrete (house default)"),
-            cell((0, 1), paint(continuous, None), name="cont", title="continuous"),
+            cell((0, 0), discrete, name="disc", title="discrete (house default)"),
+            cell((0, 1), continuous, name="cont", title="continuous"),
         ],
         margins={"left": 0.03, "right": 0.985, "top": 0.86, "bottom": 0.22},
         wspace=0.08,
@@ -492,21 +488,18 @@ def guide_text_placement(*, margins=None, notes=True, cell_boxes=True):
     )
     df = ed.make_timeseries_df(n_series=2)
 
-    def painter(ax, d):
-        lines_panel(
-            ax,
-            d,
-            x="year_id",
-            value="value",
-            hue="series",
-            xlabel="xlabel (hangs below ticks)",
-            ylabel="ylabel (hangs left)",
-        )
-        return ax
-
     spec = grid(
         (1, 1),
-        [cell((0, 0), paint(painter, df), name="p", title="title (hangs above)")],
+        [
+            cell(
+                (0, 0),
+                paint(lines_panel, df, x="year_id", value="value", hue="series"),
+                name="p",
+                title="title (hangs above)",
+                xlabel="xlabel (hangs below ticks)",
+                ylabel="ylabel (hangs left)",
+            )
+        ],
         margins=margins,
     )
     fig = panel_grid(spec, figsize=(8, 5))

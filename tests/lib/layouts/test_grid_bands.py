@@ -8,6 +8,7 @@ from matplotlib.cm import ScalarMappable
 from matplotlib.colors import LogNorm, Normalize
 from matplotlib.patches import StepPatch
 
+from idd_figures.lib.helpers.hexbin import hexbin_bins
 from idd_figures.lib.layouts.grids import (
     banded_grid,
     cell,
@@ -23,8 +24,8 @@ from idd_figures.lib.layouts.grids import (
     pair_grid,
     panel_grid,
 )
-from idd_figures.lib.painters.hexbin import hexbin_panel
 from idd_figures.lib.painters.lines import lines_panel
+from idd_figures.lib.painters.polygons import polygons_panel
 from idd_figures.lib.style import legend_handles
 
 _DF = pd.DataFrame(
@@ -201,13 +202,16 @@ def test_headroom_keeps_an_empty_row_between_the_bands_and_the_body():
 def test_a_colorbar_listed_before_its_panel_gets_the_norm_the_panel_scales():
     rng = np.random.default_rng(0)
     cloud = pd.DataFrame({"x": rng.normal(size=400), "y": rng.normal(size=400)})
-    norm = LogNorm()  # no limits: the counts are known only once the bins are drawn
+    bins = hexbin_bins(cloud, x="x", y="y", gridsize=8)
+    norm = LogNorm()  # no limits: the panel's painter gives it the counts' range
     spec = grid(
         (1, 2),
         [
             cell((0, 0), colorbar(ScalarMappable(norm=norm, cmap="viridis")), name="bar"),
             cell(
-                (0, 1), paint(hexbin_panel, cloud, x="x", y="y", gridsize=8, norm=norm), name="bins"
+                (0, 1),
+                paint(polygons_panel, bins, x="x", y="y", polygon="bin", value="count", norm=norm),
+                name="bins",
             ),
         ],
         width_ratios=[0.05, 0.95],
@@ -292,8 +296,7 @@ def test_outer_tick_labels_and_axis_labels():
 
     fig = facet_grid(
         _DF, lines_panel, row="kind", col="country", sharex=True, sharey="row",
-        tick_labels="outer", xlabel="time", ylabel="level",
-        panel_kwargs={**_LINES, "xlabel": "painter x", "ylabel": "painter y"},
+        tick_labels="outer", xlabel="time", ylabel="level", panel_kwargs=_LINES,
     )  # fmt: skip
     axes = fig.axes_by_name
     assert shown(axes["0_0"]) == (False, True)
@@ -304,13 +307,13 @@ def test_outer_tick_labels_and_axis_labels():
     assert [axes[k].get_ylabel() for k in ("0_0", "0_1", "1_0")] == ["level", "", "level"]
     plt.close(fig)
 
-    # the default leaves every panel's tick labels and the painter's own axis labels
+    # the default leaves every panel's tick labels, and no axis is labelled
     fig = facet_grid(
         _DF, lines_panel, row="kind", col="country", sharex=True, sharey=True,
-        panel_kwargs={**_LINES, "xlabel": "painter x"},
+        panel_kwargs=_LINES,
     )  # fmt: skip
     assert shown(fig.axes_by_name["0_1"]) == (True, True)
-    assert fig.axes_by_name["0_1"].get_xlabel() == "painter x"
+    assert fig.axes_by_name["0_1"].get_xlabel() == ""
     plt.close(fig)
 
 
@@ -441,7 +444,8 @@ def test_pair_grid_passes_its_painter_options():
         _wide(),
         columns=["a", "b"],
         scatter_kwargs={"hue": "g", "colors": {"u": "red", "v": "blue"}, "s_default": 9},
-        histogram_kwargs={"bins": 5, "color": "0.5"},
+        bins_kwargs={"bins": 5},
+        histogram_kwargs={"color": "0.5"},
     )
     axes = fig.axes_by_name
     assert len(axes["1_0"].collections) == 2  # one per group

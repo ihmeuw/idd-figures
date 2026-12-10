@@ -7,6 +7,7 @@ import pytest
 from matplotlib.colors import Normalize, to_rgba
 
 from idd_figures.lib.colors import category_codes
+from idd_figures.lib.helpers.scatter import jitter
 from idd_figures.lib.painters.annotations import interval_bars, point_labels, reference_lines
 from idd_figures.lib.painters.scatter import plot_scatter, scatter_panel
 
@@ -158,29 +159,33 @@ def test_interval_bars_where_selects_rows():
     plt.close(fig)
 
 
-def test_jitter_is_seeded_bounded_and_leaves_the_frame_alone():
-    before = _DF.copy()
-    offsets = []
-    for _ in range(2):
-        fig, ax = plt.subplots()
-        scatter_panel(ax, _DF, x="x", y="y", jitter=0.2, seed=3)
-        offsets.append(np.asarray(ax.collections[0].get_offsets()))
-        plt.close(fig)
-    assert np.array_equal(offsets[0], offsets[1])
-    assert np.all(np.abs(offsets[0][:, 0] - _DF["x"]) <= 0.2)
-    assert np.any(offsets[0][:, 0] != _DF["x"])
-    assert np.array_equal(offsets[0][:, 1], _DF["y"])
-    pd.testing.assert_frame_equal(_DF, before)
-
-
-def test_jitter_pair_moves_y():
+def test_the_painter_no_longer_jitters_labels_or_computes_sizes():
     fig, ax = plt.subplots()
-    scatter_panel(ax, _DF, x="x", y="y", jitter=(0.0, 0.3))
-    moved = np.asarray(ax.collections[0].get_offsets())
-    assert np.array_equal(moved[:, 0], _DF["x"])
-    assert np.any(moved[:, 1] != _DF["y"])
-    assert np.all(np.abs(moved[:, 1] - _DF["y"]) <= 0.3)
+    for gone in ({"jitter": 0.2}, {"seed": 3}, {"xlabel": "x"}, {"ylabel": "y"}):
+        with pytest.raises(TypeError, match=next(iter(gone))):
+            scatter_panel(ax, _DF, x="x", y="y", **gone)
+    with pytest.raises(TypeError, match="computed before the painter"):
+        scatter_panel(ax, _DF, x="x", y="y", size=("v", np.sqrt))
     plt.close(fig)
+
+
+def test_size_is_a_number_or_a_column():
+    fig, ax = plt.subplots()
+    scatter_panel(ax, _DF, x="x", y="y", size=12)
+    scatter_panel(ax, _DF.assign(dot=_DF["v"] + 1), x="x", y="y", size="dot")
+    scatter_panel(ax, _DF, x="x", y="y", s_default=7)
+    fixed, by_column, default = ax.collections
+    assert fixed.get_sizes().tolist() == [12]
+    assert by_column.get_sizes().tolist() == [1.0, 6.0, 11.0, 6.0]
+    assert default.get_sizes().tolist() == [7]
+    assert (ax.get_xlabel(), ax.get_ylabel()) == ("", "")
+    plt.close(fig)
+
+
+def test_plot_scatter_labels_the_axes_it_makes():
+    ax = plot_scatter(_DF, x="x", y="y", xlabel="first", ylabel="second", title="both")
+    assert (ax.get_xlabel(), ax.get_ylabel(), ax.get_title()) == ("first", "second", "both")
+    plt.close(ax.figure)
 
 
 def test_rasterized_reaches_the_marks():
@@ -236,7 +241,8 @@ def test_strip_chart_is_a_jittered_scatter_with_a_centre_mark():
     df["slot"] = category_codes(df["label"], names)
     centres = df.groupby("label", as_index=False).agg(slot=("slot", "first"), mid=("value", "mean"))
     fig, ax = plt.subplots()
-    scatter_panel(ax, df, x="slot", y="value", jitter=0.15, s_default=6, alpha=0.5, linewidths=0)
+    moved = jitter(df, {"slot": 0.15})
+    scatter_panel(ax, moved, x="slot", y="value", s_default=6, alpha=0.5, linewidths=0)
     scatter_panel(
         ax, centres, x="slot", y="mid", marker="_", s_default=400, color="black", edgecolors=None
     )

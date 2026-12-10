@@ -6,6 +6,7 @@ import pytest
 from idd_figures.lib import example_data as ed
 from idd_figures.lib.layouts.grids import (
     Paint,
+    axes_call,
     cell,
     colorbar,
     facet_grid,
@@ -196,19 +197,17 @@ def test_cell_title_kwargs_style_the_title():
     plt.close(fig)
 
 
-def _auto_aspect_painter(ax, _data=None):
-    """A painter that leaves the Axes' aspect changed, as a geopandas plot does."""
+def _line_painter(ax, _data=None):
     ax.plot([0, 1], [0, 1])
-    ax.set_aspect(3.0)
 
 
-def test_a_content_can_ask_its_cell_for_a_projection_an_aspect_and_the_preview_mark():
-    asking = Paint(_auto_aspect_painter, None, {}, projection="polar", aspect=2.0, preview=True)
+def test_a_content_can_ask_its_cell_for_a_projection_and_the_preview_mark():
+    asking = Paint(_line_painter, None, {}, projection="polar", preview=True)
     spec = grid(
         (1, 3),
         [
             cell((0, 0), asking, name="asking"),
-            cell((0, 1), paint(_auto_aspect_painter, None), name="plain"),
+            cell((0, 1), paint(_line_painter, None), name="plain"),
             cell((0, 2), asking, projection="rectilinear", name="cell_wins"),
         ],
     )
@@ -217,16 +216,24 @@ def test_a_content_can_ask_its_cell_for_a_projection_an_aspect_and_the_preview_m
     assert axes["asking"].name == "polar"  # the content's projection, the cell naming none
     assert axes["cell_wins"].name == "rectilinear"  # the cell's own projection wins
     assert axes["plain"].name == "rectilinear"
-    assert axes["cell_wins"].get_aspect() == 2.0  # set after the painter, which left 3.0
-    assert axes["cell_wins"].get_adjustable() == "box"
-    assert axes["plain"].get_aspect() == 3.0  # a plain paint cell is left as painted
     assert fig._idd_preview is True
     plt.close(fig)
 
 
-def test_a_figure_without_a_preview_content_is_not_marked():
-    fig = panel_grid(
-        grid((1, 1), [cell((0, 0), paint(_auto_aspect_painter, None))]), figsize=(3, 3)
+def test_the_cell_sets_nothing_on_the_axes_after_its_painters():
+    def stretching(ax, _data=None):
+        ax.set_aspect(3.0)  # not a painter's to set; the cell does not put it back
+
+    spec = grid(
+        (1, 1),
+        [cell((0, 0), paint(stretching, None), name="p", axes=[axes_call("set_aspect", 2.0)])],
     )
+    fig = panel_grid(spec, figsize=(3, 3))
+    assert fig.axes_by_name["p"].get_aspect() == 3.0
+    plt.close(fig)
+
+
+def test_a_figure_without_a_preview_content_is_not_marked():
+    fig = panel_grid(grid((1, 1), [cell((0, 0), paint(_line_painter, None))]), figsize=(3, 3))
     assert not hasattr(fig, "_idd_preview")
     plt.close(fig)

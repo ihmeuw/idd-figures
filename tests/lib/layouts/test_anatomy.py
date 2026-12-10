@@ -14,8 +14,8 @@ def _rects(fig):
 def test_show_anatomy_boxes_single_panel():
     df = ed.make_timeseries_df(n_series=2)
     fig, ax = plt.subplots(figsize=(8, 5))
-    lines_panel(ax, df, x="year_id", value="value", hue="series", xlabel="year", ylabel="value")
-    ax.set_title("t")
+    lines_panel(ax, df, x="year_id", value="value", hue="series")
+    ax.set(xlabel="year", ylabel="value", title="t")
     out = show_anatomy(fig)
     assert out is fig
     # outer + panel + xlabel + ylabel + title + xticks + yticks

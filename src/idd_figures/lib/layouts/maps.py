@@ -15,19 +15,28 @@ from __future__ import annotations
 import inspect
 
 import cartopy.crs as ccrs
+from matplotlib.colors import to_rgba
 
+from idd_figures.lib.helpers.maps import clip_to_extent
 from idd_figures.lib.layouts.geometry import (
     bounds_extent,
     extent_aspect,
     map_row_height,
     solve_figure,
 )
-from idd_figures.lib.layouts.grids import Paint, cell, grid, label, paint, panel_grid
-from idd_figures.lib.painters.legend import bin_legend_panel
-from idd_figures.lib.painters.maps import map_cell_painter
+from idd_figures.lib.layouts.grids import (
+    Paint,
+    axes_call,
+    bin_legend_cell,
+    cell,
+    grid,
+    label,
+    panel_grid,
+)
+from idd_figures.lib.painters.maps import OCEAN_ALPHA, OCEAN_COLOR, map_cell_painter
 from idd_figures.lib.styles import merge_styles, style_kwargs
 
-# bar_style keys ARE bin_legend_panel kwargs (identity map = validation only)
+# bar_style keys ARE bin_legend_cell arguments (identity map = validation only)
 _BAR_STYLE = {
     k: k
     for k in (
@@ -69,7 +78,7 @@ def _cascade_styles(fig_styles, row, panel):
     return out
 
 
-__all__ = ["map_cell", "map_facet", "map_panel"]
+__all__ = ["map_axes_calls", "map_cell", "map_facet", "map_panel"]
 
 
 def _preview_ocean(ocean, *, preview):
@@ -100,20 +109,58 @@ _MAP_CELL_OPTIONS = tuple(
 )
 
 
+def map_axes_calls(extent, *, ocean=True, ocean_style=None):
+    """What a map cell puts on its GeoAxes before the map painters run.
+
+    A list of ``axes_call`` items: the extent (``[lon_min, lon_max, lat_min,
+    lat_max]``, in PlateCarree), the aspect (1 inside the cell's box: a degree
+    of longitude as long as a degree of latitude; the map painters leave it as
+    set) and, with ``ocean="fill"``, the Axes' face colour (``ocean_style``'s
+    ``color`` and ``alpha`` over the painters' ocean colour). ``map_cell`` asks
+    its cell for them; a caller who paints ``map_cell_painter`` on a cell of its
+    own gives them as the cell's ``axes=``, with ``projection=`` beside it.
+    """
+    calls = [
+        axes_call("set_extent", extent, crs=ccrs.PlateCarree()),
+        axes_call("set_aspect", 1.0, adjustable="box"),
+    ]
+    if ocean == "fill":
+        tone = {
+            "ocean_color": OCEAN_COLOR,
+            "ocean_alpha": OCEAN_ALPHA,
+            **style_kwargs(
+                ocean_style, {"color": "ocean_color", "alpha": "ocean_alpha"}, "ocean_style"
+            ),
+        }
+        calls.append(axes_call("set_facecolor", to_rgba(tone["ocean_color"], tone["ocean_alpha"])))
+    return calls
+
+
 def _map_content(painter_kwargs, *, projection=None, preview=False):
     """A map as the content of a grid cell: ``map_cell_painter`` with what a map asks of
-    its cell. The grid makes the Axes with the projection (PlateCarree when None), holds
-    the aspect at 1 inside the cell after painting (a degree of longitude as long as a
-    degree of latitude) and marks the Figure when ``preview``. The one place the three
-    are asked for: ``map_cell``, ``map_panel`` and ``map_facet`` all build their map
-    cells here."""
+    its cell. The grid makes the Axes with the projection (PlateCarree when None), sets
+    the extent, the aspect and an ``ocean="fill"`` background on it before painting
+    (:func:`map_axes_calls`) and marks the Figure when ``preview``. A ``disputed_gdf``
+    is cut to the extent here (:func:`idd_figures.lib.helpers.maps.clip_to_extent`):
+    the painter draws the lines it is given. The one place these are done:
+    ``map_cell``, ``map_panel`` and ``map_facet`` all build their map cells here."""
+    disputed = painter_kwargs.get("disputed_gdf")
+    if disputed is not None and painter_kwargs.get("draw_data", True):
+        painter_kwargs = {
+            **painter_kwargs,
+            "disputed_gdf": clip_to_extent(disputed, painter_kwargs["extent"]),
+        }
     return Paint(
         map_cell_painter,
         None,
         painter_kwargs,
         projection=ccrs.PlateCarree() if projection is None else projection,
-        aspect=1.0,
         preview=preview,
+        axes=map_axes_calls(
+            painter_kwargs["extent"],
+            ocean=painter_kwargs.get("ocean", True),
+            ocean_style=painter_kwargs.get("ocean_style"),
+        ),
     )
 
 
@@ -149,7 +196,10 @@ def map_cell(
     its Axes with the map projection (``projection``; PlateCarree when None; a
     ``projection`` on the cell itself wins), ``map_cell_painter`` paints it, and the
     map keeps its shape inside the cell (a degree of longitude as long as a degree of
-    latitude, the map centred in a cell of another shape).
+    latitude, the map centred in a cell of another shape). It is the cell a caller
+    can also write out: ``cell(at, paint(map_cell_painter, None, extent=extent, ...),
+    projection=ccrs.PlateCarree(), axes=map_axes_calls(extent))``, with a
+    ``disputed_gdf`` cut to the extent first (``helpers.maps.clip_to_extent``).
 
     Pass ``gdf`` + ``value_col`` (choropleth) or ``raster=`` (+ ``raster_extent=``).
     ``extent`` is ``(x0, x1, y0, y1)``; None takes the bounds of ``boundary_gdf``,
@@ -279,7 +329,7 @@ def map_panel(
     ``map_cell_painter``;
     ``title_style``/``subtitle_style``/``legend_title_style`` are text kwargs that
     win over the matching ``*_fontsize``; ``bar_style`` carries any
-    ``bin_legend_panel`` knob and wins over ``legend_fontsize``."""
+    ``bin_legend_cell`` knob and wins over ``legend_fontsize``."""
     aspect = (extent[3] - extent[2]) / (extent[1] - extent[0])
     map_h = fig_width * aspect
 
@@ -320,19 +370,16 @@ def map_panel(
         preview=not draw_data,
     )
 
-    def _draw_legend(ax, _data=None):
-        kw = {"fontsize": legend_fontsize}
-        kw.update(style_kwargs(bar_style, _BAR_STYLE, "bar_style"))
-        return bin_legend_panel(
-            ax,
+    have_legend = colors is not None or mappable is not None
+    legend_content = None
+    if have_legend and legend_h > 0:
+        legend_content = bin_legend_cell(
             colors=colors,
             labels=bin_labels,
             mappable=mappable,
             use_colorbar=use_colorbar,
-            **kw,
+            **{"fontsize": legend_fontsize, **style_kwargs(bar_style, _BAR_STYLE, "bar_style")},
         )
-
-    have_legend = colors is not None or mappable is not None
     rows = []
     if title and title_h > 0:
         kw = {"fontsize": title_fontsize, **(title_style or {})}
@@ -341,11 +388,7 @@ def map_panel(
         kw = {"fontsize": subtitle_fontsize, **(subtitle_style or {})}
         rows.append({"h": subtitle_h, "content": label(subtitle, **kw)})
     rows.append({"h": map_h, "content": map_content, "name": "map"})
-    legend_cell = (
-        {"h": legend_h, "content": paint(_draw_legend, None)}
-        if have_legend and legend_h > 0
-        else None
-    )
+    legend_cell = None if legend_content is None else {"h": legend_h, "content": legend_content}
     title_cell = (
         {
             "h": legend_title_h,
@@ -370,7 +413,7 @@ def map_panel(
         hspace=hspace,
     )
     fig = panel_grid(spec, figsize=(fig_width, fig_h))
-    # the grid has set the map cell's aspect and the preview mark (_map_content)
+    # the grid has set the map cell's extent, aspect and preview mark (_map_content)
     _assert_map_box_matches_extent(fig, fig.axes_by_name["map"], extent)
     return fig
 
@@ -509,7 +552,7 @@ def _bar_content(panel, bar_label, fontsize, band=None, ticks=None, tick_labels=
     ``ticks``/``tick_labels`` pin the continuous bar's tick positions (data
     units) and their labels — DECLARED values only, e.g. natural-unit ticks on
     a log norm; they have no meaning for discrete rows (``bin_labels`` there).
-    ``style`` is the cascaded ``bar_style``: any ``bin_legend_panel`` knob
+    ``style`` is the cascaded ``bar_style``: any ``bin_legend_cell`` knob
     (edge_lw, spacing, label_gap, fontsize, bin_bottom/bin_top, ...) — it wins
     over ``band`` and over the figure-wide ``cbar_fontsize``."""
     kw = dict(_BAR_BAND) if band is None else {"bin_bottom": band[0], "bin_top": band[1]}
@@ -521,19 +564,11 @@ def _bar_content(panel, bar_label, fontsize, band=None, ticks=None, tick_labels=
                 "cbar_ticks/cbar_tick_labels apply to continuous bars; discrete rows use bin_labels"
             )
             raise ValueError(msg)
-        return paint(
-            bin_legend_panel,
-            None,
-            colors=panel["colors"],
-            labels=panel.get("bin_labels"),
-            **kw,
-        )
+        return bin_legend_cell(colors=panel["colors"], labels=panel.get("bin_labels"), **kw)
     if tick_labels is not None and ticks is None:
         msg = "cbar_tick_labels requires cbar_ticks (labels relabel exactly those positions)"
         raise ValueError(msg)
-    return paint(
-        bin_legend_panel,
-        None,
+    return bin_legend_cell(
         mappable=_panel_mappable(panel),
         use_colorbar=True,
         cbar_label=bar_label,
@@ -607,7 +642,7 @@ def map_facet(
     ``missing_color``), ``letter_style`` (text kwargs + x/y). ``title_style`` styles
     PANEL titles (any ``set_title`` kwarg: fontsize, fontweight, pad, ...);
     ``figure_title_style`` styles the figure title band (text kwargs, wins
-    over ``title_fontsize``); ``bar_style`` carries any ``bin_legend_panel``
+    over ``title_fontsize``); ``bar_style`` carries any ``bin_legend_cell``
     knob (edge_lw, spacing, label_gap, fontsize, bin_bottom/bin_top, ...) and
     cascades figure -> row -> panel ("each" mode). Unknown style keys raise.
 
@@ -727,7 +762,7 @@ def map_facet(
         (len(heights), 1), outer_cells, height_ratios=ratios, margins=margins, hspace=hspace
     )
     fig = panel_grid(spec, figsize=(fig_width, fig_h))
-    # the grid has set each map cell's aspect and the preview mark (_map_content)
+    # the grid has set each map cell's extent, aspect and preview mark (_map_content)
     for names, extent in map_names:
         for nm in names:
             _assert_map_box_matches_extent(fig, fig.axes_by_name[nm], extent)

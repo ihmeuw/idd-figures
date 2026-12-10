@@ -3,8 +3,12 @@
 Reference lines, a shaded rectangle, interval segments, a text beside chosen
 points, a note in a corner of the axes and a legend inside the axes. Each takes the Axes and the
 data argument a grid cell passes, draws, and returns the Axes: a second call on
-an Axes another painter drew on, or a layer of
-:func:`idd_figures.lib.painters.layers.layers_panel`.
+an Axes another painter drew on (a further ``paint(...)`` in a cell's list).
+
+Math before they can draw: none. The positions and texts are values the caller
+passes (a median, a threshold, the lines a beeswarm is fitted to from
+:func:`idd_figures.lib.helpers.beeswarm.beeswarm_margins`). Data contract: values
+as arguments, or one row per mark. Axes precondition: none.
 
 None of them sets a scale or an aspect. A legend inside the axes needs an
 explicit ``loc``: ``"best"`` is matplotlib's automatic placement, which the house

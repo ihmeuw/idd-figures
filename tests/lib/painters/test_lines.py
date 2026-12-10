@@ -7,9 +7,10 @@ import pytest
 from matplotlib.collections import LineCollection
 from matplotlib.colors import Normalize
 
-from idd_figures.lib.painters.lines import lines_panel
+from idd_figures.lib.helpers.order import sort_within
+from idd_figures.lib.painters.lines import lines_panel, plot_lines
 
-_DF = pd.DataFrame(
+_ROWS = pd.DataFrame(
     {
         "x": [3.0, 1.0, 2.0, 1.0, 2.0, 3.0],
         "value": [30.0, 10.0, 20.0, 5.0, 6.0, 7.0],
@@ -20,13 +21,15 @@ _DF = pd.DataFrame(
         "moving": [0.1, 0.2, 0.3, 0.4, 0.5, 0.6],
     }
 )
+# the painter joins the rows as they run: the caller puts each series in the order of x
+_DF = sort_within(_ROWS, "x", within="series")
 
 
 def test_defaults_are_unchanged_by_the_new_options():
     fig, ax = plt.subplots()
     lines_panel(ax, _DF, lo="lo", hi="hi", hue="series")
     line = ax.lines[0]
-    assert line.get_xdata().tolist() == [1.0, 2.0, 3.0]  # sorted by x
+    assert line.get_xdata().tolist() == [1.0, 2.0, 3.0]  # the rows' order (sorted above)
     assert line.get_drawstyle() == "default"
     assert line.get_zorder() == 2
     assert ax.collections[0].get_zorder() == 1  # the band, under the line
@@ -34,11 +37,24 @@ def test_defaults_are_unchanged_by_the_new_options():
     plt.close(fig)
 
 
-def test_sort_false_keeps_the_rows_order():
+def test_the_painter_joins_the_rows_in_the_order_given_and_does_not_sort():
     fig, ax = plt.subplots()
-    lines_panel(ax, _DF[_DF["series"] == "a"], sort=False)
+    lines_panel(ax, _ROWS[_ROWS["series"] == "a"])
     assert ax.lines[0].get_xdata().tolist() == [3.0, 1.0, 2.0]
+    removed = {"sort": True}  # ordering rows is the caller's (sort_within)
+    with pytest.raises(TypeError, match="sort"):
+        lines_panel(ax, _ROWS, **removed)
     plt.close(fig)
+
+
+def test_plot_lines_sorts_each_series_by_x_and_keeps_the_series_order():
+    ax = plot_lines(_ROWS.iloc[::-1], hue="series")  # reversed: b appears first
+    assert [line.get_label() for line in ax.lines] == ["b", "a"]
+    assert all(line.get_xdata().tolist() == [1.0, 2.0, 3.0] for line in ax.lines)
+    plt.close(ax.figure)
+    ax = plot_lines(_ROWS[_ROWS["series"] == "a"], sort=False)
+    assert ax.lines[0].get_xdata().tolist() == [3.0, 1.0, 2.0]
+    plt.close(ax.figure)
 
 
 def test_drawstyle_steps_the_line_and_its_band():
@@ -118,11 +134,14 @@ def test_color_col_by_series_refuses_a_column_that_varies_within_a_series():
 
 def test_the_values_are_drawn_as_given_with_and_without_color_col():
     fig, (plain, coloured) = plt.subplots(1, 2)
-    lines_panel(plain, _DF, hue="series", ylabel="count")
+    lines_panel(plain, _DF, hue="series")
     lines_panel(coloured, _DF, hue="series", color_col="level")
     assert plain.lines[0].get_ydata().tolist() == [10.0, 20.0, 30.0]
     assert len(plain.lines) == 2  # the two series, and no line of the painter's own
-    assert plain.get_ylabel() == "count"  # as given: no unit is appended
+    assert (plain.get_xlabel(), plain.get_ylabel()) == ("", "")  # the painter labels no axis
+    removed = {"ylabel": "count"}
+    with pytest.raises(TypeError, match="ylabel"):
+        lines_panel(plain, _DF, hue="series", **removed)
     assert coloured.dataLim.y1 == pytest.approx(30.0)
     plt.close(fig)
 

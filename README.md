@@ -45,7 +45,10 @@ from idd_figures.lib.colors import binned_colormap
 from idd_figures.lib.painters.maps import basemap_painter, choropleth_painter
 ```
 
-Painters draw on an existing `Axes` and return it; layouts own the `Figure`/`GridSpec`.
+A figure is the work of a caller, a layout and painters, with helpers for the math:
+the caller prepares the rows and chooses the values, the layout makes the `Figure` and
+each `Axes`, and a painter adds marks to an `Axes` it is handed. `ROLES.md` says who does
+what and lists the painters and helpers with what each takes.
 See `notebooks/vignettes/` for worked examples (painters, layouts, maps).
 
 Before moving a consumer repo to a newer commit, read `CHANGES.md`: it lists each change

@@ -320,18 +320,36 @@ def idd_beeswarm(
     non-convex marker ('*', 'P', 'X') by its convex hull; "decompose" packs
     it exactly. See ``marker_shape``.
 
-    The drawing is ``lib.painters.beeswarm.beeswarm_panel`` (the same picture
-    under the painter contract: axes first, returns the axes, no ``show``);
-    this function makes the figure when it gets no ``ax``, calls the painter
-    and shows. ``fig`` is kept for old call sites: the figure is ``ax``'s.
+    The picture is made of the library's pieces, with this function as their
+    caller on an Axes it owns: the limits (``lib.helpers.beeswarm.beeswarm_limits``),
+    the dots' positions and size (``beeswarm_positions``, run once the limits are
+    on the Axes), the dots (``lib.painters.scatter.scatter_panel``), the margin
+    lines (``lib.painters.annotations.reference_lines``) and the category names.
+    This function makes the figure when it gets no ``ax``, and shows. ``fig`` is
+    kept for old call sites: the figure is ``ax``'s.
     """
-    from idd_figures.lib.painters.beeswarm import beeswarm_limits, beeswarm_panel
+    from idd_figures.lib.frames import level_order
+    from idd_figures.lib.helpers.beeswarm import (
+        BEESWARM_DOTS,
+        beeswarm_limits,
+        beeswarm_margins,
+        beeswarm_positions,
+    )
+    from idd_figures.lib.helpers.ticks import category_ticks
+    from idd_figures.lib.painters.annotations import reference_lines
+    from idd_figures.lib.painters.scatter import scatter_panel
 
     if ax is None:
         fig, ax = plt.subplots(figsize=fig_size)
 
-    # The painter places the dots against the limits it finds: this function, its caller,
-    # sets them first.
+    if color_var is not None:
+        present = level_order(data[color_var])
+        missing = sorted({str(level) for level in present if level not in (color_dict or {})})
+        if missing:
+            msg = f"no colour for the hue values {missing}"
+            raise ValueError(msg)
+
+    # The dots are placed against the limits the Axes has, so the limits come first.
     ax.set(
         **beeswarm_limits(
             data,
@@ -346,22 +364,17 @@ def idd_beeswarm(
             edge_pad=x_edge_pad,
         )
     )
-    beeswarm_panel(
+    placed = beeswarm_positions(
         ax,
         data,
         category=x_var,
         value=y_var,
-        hue=color_var,
-        colors=color_dict,
         category_order=x_var_order,
         orient=orient,
         one_sided=one_sided,
         gap_fraction=gap_fraction,
         margin=margin,
         marker=marker,
-        draw_margin=draw_margin,
-        # the category axis has always been left without a label
-        **{"xlabel" if orient == "v" else "ylabel": ""},
         tol=tol,
         N_seq=N_seq,
         tol_seq=tol_seq,
@@ -379,5 +392,38 @@ def idd_beeswarm(
         backend=backend,
         gravity=gravity,
     )
+    along = "v" if orient == "v" else "h"  # the lines cross the category axis
+    if draw_margin:
+        lines = beeswarm_margins(
+            data, category=x_var, category_order=x_var_order, margin=margin, one_sided=one_sided
+        )
+        reference_lines(
+            ax, **{along: lines["margins"]}, color="gray", linestyle=":", linewidth=2, zorder=2
+        )
+        reference_lines(
+            ax,
+            **{along: lines["centres"]},
+            color="gray",
+            linestyle="-",
+            linewidth=0.5,
+            alpha=0.3,
+            zorder=2,
+        )
+    scatter_panel(
+        ax,
+        placed,
+        hue=color_var,
+        colors=color_dict,
+        color="C0",
+        marker=marker,
+        **BEESWARM_DOTS,
+    )
+    names = category_ticks(level_order(data[x_var], x_var_order))
+    if orient == "v":
+        ax.set_xticks(**names)
+        ax.set_xlabel("")  # the category axis has always been left without a label
+    else:
+        ax.set_yticks(**names)
+        ax.set_ylabel("")
 
     plt.show()

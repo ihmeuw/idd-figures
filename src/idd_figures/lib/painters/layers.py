@@ -1,9 +1,15 @@
 """Several painter calls on one Axes, as one painter.
 
-A grid cell holds one painter call. ``layers_panel`` is the painter to give it
-when a panel is drawn by more than one call: dots over their intervals, a second
-series, reference lines, a legend inside the axes. The panel stays configuration
-(a list of painter calls) and needs no function of its own.
+A panel is often drawn by more than one call: dots over their intervals, a second
+series, reference lines, a legend inside the axes. In a grid the standard form is
+the cell's own list (``cell(at, [paint(...), paint(...)])``), which shows each
+painter on its own line. ``layers_panel`` is the same thing as one painter, for a
+place that takes exactly one: a caller's own Axes, or a painter argument of a
+function that is not a grid.
+
+Math before it can draw: none of its own; each layer's is that layer's painter's.
+Data contract: the rows each layer's painter takes. Axes precondition: those of
+the layers' painters. It sets nothing on the Axes.
 """
 
 from __future__ import annotations

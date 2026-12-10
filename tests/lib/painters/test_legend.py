@@ -1,9 +1,12 @@
-"""Unit tests for the general bin-legend painter."""
+"""Unit tests for the bin-legend painter: it draws the swatches it is handed."""
 
 import matplotlib.pyplot as plt
+import pandas as pd
+import pytest
 
 from idd_figures.lib.bins import map_bin_labels
 from idd_figures.lib.colors import binned_colormap
+from idd_figures.lib.helpers.legend import bin_swatches
 from idd_figures.lib.painters.legend import bin_legend_panel
 
 
@@ -11,98 +14,61 @@ def test_discrete_legend_draws_one_patch_per_bin():
     _, _, colors = binned_colormap([0, 25, 50, 75, 100])
     labels = map_bin_labels([0, 25, 50, 75, 100])
     fig, ax = plt.subplots()
-    out = bin_legend_panel(ax, colors=colors, labels=labels)
+    out = bin_legend_panel(ax, bin_swatches(colors, labels))
     assert out is ax
     assert len(ax.patches) == 4
-    assert not ax.axison
+    assert [text.get_text() for text in ax.texts] == list(labels)
+    # the painter sets nothing on the Axes: the swatches are placed in fractions of it
+    assert ax.axison
+    assert ax.get_autoscalex_on()
+    assert ax.get_autoscaley_on()
+    assert all(patch.get_data_transform() is ax.transAxes for patch in ax.patches)
+    assert all(text.get_transform() is ax.transAxes for text in ax.texts)
     plt.close(fig)
 
 
-def test_colorbar_mode_needs_mappable():
+def test_each_swatch_and_label_is_drawn_where_its_row_says():
+    rows = pd.DataFrame(
+        {
+            "left": [0.1, 0.6],
+            "bottom": [0.5, 0.2],
+            "width": [0.3, 0.2],
+            "height": [0.4, 0.1],
+            "color": ["red", (0.0, 0.0, 1.0, 1.0)],
+            "label": ["low", None],
+            "label_x": [0.25, 0.7],
+            "label_y": [0.42, 0.1],
+        }
+    )
     fig, ax = plt.subplots()
-    cmap, norm, _ = binned_colormap([0, 1, 2, 3])
-    sm = plt.cm.ScalarMappable(cmap=cmap, norm=norm)
-    sm.set_array([])
-    out = bin_legend_panel(ax, mappable=sm, use_colorbar=True)
-    assert out is ax
+    bin_legend_panel(ax, rows, edgecolor="green", edge_lw=2.0, fontsize=6)
+    first, second = ax.patches
+    assert (first.get_x(), first.get_y(), first.get_width(), first.get_height()) == (
+        0.1,
+        0.5,
+        0.3,
+        0.4,
+    )
+    assert (second.get_x(), second.get_y(), second.get_width(), second.get_height()) == (
+        0.6,
+        0.2,
+        0.2,
+        0.1,
+    )
+    assert first.get_facecolor() == (1.0, 0.0, 0.0, 1.0)
+    assert second.get_facecolor() == (0.0, 0.0, 1.0, 1.0)
+    assert first.get_edgecolor() == (0.0, 0.5019607843137255, 0.0, 1.0)
+    assert first.get_linewidth() == 2.0
+    (text,) = ax.texts  # the row without a label gets no text
+    assert (text.get_text(), text.get_position(), text.get_fontsize()) == ("low", (0.25, 0.42), 6)
+    assert (text.get_ha(), text.get_va()) == ("center", "top")
     plt.close(fig)
 
 
-def test_colorbar_mode_shows_numeric_ticks():
-    from matplotlib.colors import Normalize
-
-    fig, ax = plt.subplots()
-    sm = plt.cm.ScalarMappable(norm=Normalize(0, 100))
-    sm.set_array([])
-    bin_legend_panel(ax, mappable=sm, use_colorbar=True, orientation="horizontal")
-    cax = ax.child_axes[0]  # colorbar is drawn on an inset (matches the swatch rectangle)
-    labels = [t.get_text() for t in cax.get_xticklabels() if t.get_text()]
-    assert len(labels) > 0
-    plt.close(fig)
-
-
-def test_colorbar_label_lands_on_the_inset():
-    from matplotlib.colors import Normalize
-
-    fig, ax = plt.subplots()
-    sm = plt.cm.ScalarMappable(norm=Normalize(0, 100))
-    sm.set_array([])
-    bin_legend_panel(ax, mappable=sm, use_colorbar=True, orientation="horizontal", cbar_label="HDI")
-    cax = ax.child_axes[0]
-    assert cax.get_xlabel() == "HDI"  # horizontal bar labels along x
-    plt.close(fig)
-
-
-def test_colorbar_ticks_pin_positions_and_labels():
-    import numpy as np
-    from matplotlib.colors import Normalize
-
-    fig, ax = plt.subplots()
-    sm = plt.cm.ScalarMappable(norm=Normalize(0, 100))
-    sm.set_array([])
-    ticks = [0, 25, 50, 100]
-    bin_legend_panel(ax, mappable=sm, use_colorbar=True, ticks=ticks, labels=["a", "b", "c", "d"])
-    cax = ax.child_axes[0]
-    assert np.allclose(cax.get_xticks(), ticks)  # positions are the declared values
-    assert [t.get_text() for t in cax.get_xticklabels()] == ["a", "b", "c", "d"]
-    plt.close(fig)
-
-
-def test_discrete_mode_rejects_ticks():
-    import pytest
-
+def test_the_painter_takes_no_layout_or_colorbar_option():
     _, _, colors = binned_colormap([0, 50, 100])
     fig, ax = plt.subplots()
-    with pytest.raises(ValueError, match="colorbar mode"):
-        bin_legend_panel(ax, colors=colors, ticks=[0, 50, 100])
-    plt.close(fig)
-
-
-def test_colorbar_inset_fills_swatch_rectangle():
-    # continuous ramp should occupy the same band as discrete swatches: bin_bottom..bin_top
-    from matplotlib.colors import Normalize
-
-    fig, ax = plt.subplots()
-    sm = plt.cm.ScalarMappable(norm=Normalize(0, 100))
-    sm.set_array([])
-    bin_legend_panel(ax, mappable=sm, use_colorbar=True, bin_bottom=0.45, bin_top=0.85, margin=0.05)
-    axp, cp = ax.get_position(), ax.child_axes[0].get_position()
-    h_frac = cp.height / axp.height
-    y0_frac = (cp.y0 - axp.y0) / axp.height
-    assert abs(h_frac - (0.85 - 0.45)) < 0.02  # band height == bin_top - bin_bottom
-    assert abs(y0_frac - 0.45) < 0.02  # band bottom == bin_bottom
-    plt.close(fig)
-
-
-def test_legend_painter_fills_a_grid_cell_directly():
-    from idd_figures.lib.layouts.grids import cell, grid, paint, panel_grid
-
-    _, _, colors = binned_colormap([0, 25, 50, 75, 100])
-    labels = map_bin_labels([0, 25, 50, 75, 100])
-    spec = grid(
-        (1, 1),
-        [cell((0, 0), paint(bin_legend_panel, None, colors=colors, labels=labels), name="key")],
-    )
-    fig = panel_grid(spec, figsize=(4, 1))
-    assert len(fig.axes_by_name["key"].patches) == 4
+    for moved in ({"margin": 0.1}, {"use_colorbar": True}, {"colors": colors}, {"ticks": [0, 1]}):
+        with pytest.raises(TypeError):
+            bin_legend_panel(ax, bin_swatches(colors), **moved)
     plt.close(fig)

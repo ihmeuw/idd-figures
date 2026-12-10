@@ -636,6 +636,89 @@ Left, each for Bobby:
 - Not touched: `.claude/scratch/LeftBehind_compare_smoke.ipynb` (their session's scratch
   copy) and the 10 builder scripts.
 
+## The division of work of 2026-12-09, in their figure functions (2026-12-09)
+
+On 2026-12-09 idd-figures moved the painters' math to helpers and what painters set on the
+Axes to the cell (`ROLES.md`; `CHANGES.md`, section 2026-12-09). Bobby's go-ahead named
+their figure scripts too. Their environment installs idd-figures from GitHub at a locked
+commit, and the idd-figures change is not committed or pushed, so their live tree was not
+edited: its figure functions would fail there until idd-figures is pushed and their lock is
+upgraded. The edits are in a git worktree of their repo, `.claude/worktrees/roles_20261209`
+(gitignored there), on the new branch `idd-figures-roles-20261209` cut at their 7da07bf,
+uncommitted.
+
+What broke before the edits, measured on their untouched tree with their interpreter and
+this repo's working tree first on the path: of the 282 tests of `tests/lib/figures`, 45
+failed and 4 files could not be imported (the removed `painters.beeswarm` and
+`painters.hexbin`; `histogram_panel(value=, bins=)`; `xlabel` / `ylabel` on `lines_panel`
+and `range_bars_panel`; `labels` on the two composition painters).
+
+The edits (10 modules, 3 test files). Their figure types keep their signatures; each is a
+function handed an Axes, as before, and now does itself what the painter stopped doing:
+
+| Module | Change |
+|---|---|
+| `helpers.py` | new `label_axes(ax, xlabel, ylabel)`, used wherever a label went to a painter |
+| `compare.py` | labels of the ECDF and of the grouped bars through `label_axes` |
+| `composition.py` | new `name_corners(ax, names)`; both triangle types name the corners themselves |
+| `dispersion.py` | the range-bar figure gives its two cells their values (`xlim`, `ylim`, `ylabel`, `xticks=category_ticks(...)`, the line at 1 as a second `paint`) and no longer reaches for the Axes after the grid is built |
+| `levels.py` | labels through `label_axes`; the strips' noise from `helpers.scatter.jitter`; the beeswarm from `beeswarm_positions` and `scatter_panel`, with its tick names; the pies from `pie_wedges`; the long-form heatmap names its own ticks |
+| `loss.py` | the hexbin from `hexbin_bins` and `polygons_panel`; new `frame_rows`, which keeps the frame matplotlib's `hexbin` gave (the rows' range widened by the axes' margins) |
+| `maps.py` | the color-bar cell is `bin_legend_cell(...)` |
+| `scatter.py` | the scatter matrix passes its bin count as `pair_grid(bins_kwargs=)` |
+| `spec_histograms.py` | each layer from `histogram_bins` and `histogram_panel` |
+| `timeseries.py` | labels through `label_axes` |
+
+Checked in the worktree with their interpreter and `PYTHONPATH` naming the worktree's `src`
+and this repo's `src` (so against the unpushed idd-figures, not the installed one): 1,511
+tests pass and 7 are skipped (1,505 and 7 on their untouched tree, plus the 6 new tests);
+ruff check and format clean; mypy reports nothing in their 149 source files. Every figure
+their figure tests draw was hashed before (their tree, installed idd-figures) and after
+(worktree, this working tree), by a pytest plugin in the scratch label
+(`port_20261207/paradigm_20261209/plugin/`): 273 figures in 205 tests, all pixel-identical.
+That comparison found a defect in the new `polygons_panel` here (a collection built with
+`zorder=None` gets 0 where matplotlib's own collections have 1, so their zero lines came
+out over the hexagons), fixed here with a test.
+
+Their notebooks and Quarto documents were scanned, not edited: none calls an idd-figures
+painter with a removed argument; they call the figure types, whose signatures are as they
+were.
+
+Not done: their figure types still set limits, ticks, labels and margins on the Axes they
+are handed (29 functions take an Axes), five modules reach for an Axes after a grid is
+built (`axes_by_name`), and `levels._row_radius` computes a pie's radius from the size of
+the Axes inside the figure type. Under `ROLES.md` those are values of a cell and math run
+with `on_axes`. That is a redesign of their figure API and of every caller in their
+notebooks, for Bobby to scope.
+
+## The no-math rule of 2026-12-10: a second round is owed in their repo (2026-12-10)
+
+On 2026-12-10 Bobby ruled that "a painter does no math" is the hard rule and that the
+caller, layout, painter order is a recommendation (`ROLES.md`). idd-figures moved what its
+painters still computed to helpers the same day (`CHANGES.md`, section 2026-12-10): the
+positions of bars and range bars, the stacking of areas, the place of a heatmap's cells and
+the tone of its texts, the order of a line's and a path's points, the scaling of an
+arrow's ends, the text beside ternary points, the cut of the disputed lines, and the
+layout of a bin legend's swatches.
+
+Their worktree branch `idd-figures-roles-20261209` was written against the forms of
+2026-12-09 and has not been touched since. Eight of its modules call a painter in a form
+that is now removed, and fail with a TypeError or a ValueError once their lock moves:
+
+| Module | Calls that change |
+|---|---|
+| `compare.py` | `bars_panel` (`x_order`), `heatmap_panel`, `lines_panel` (`sort=False`) |
+| `levels.py` | `bars_panel` (`x_order`), `areas_panel`, `heatmap_panel` (`fmt`), `lines_panel` (`sort`) |
+| `loss.py` | `bars_panel` |
+| `ihdi_compare.py` | `heatmap_panel` |
+| `timeseries.py` | `areas_panel`, `lines_panel` |
+| `dispersion.py` | `range_bars_panel`, `trajectory_panel` (`order`), `lines_panel` (`sort=False`) |
+| `composition.py` | `composition_panel` (`text`, `text_where`, `text_style`), `composition_arrows_panel` |
+| `maps.py` | `bin_legend_panel` |
+
+Each is the two calls `CHANGES.md` shows (the helper, then the painter). Not done: nothing
+in their repo was changed on 2026-12-10.
+
 ## Open points
 
 For idd-figures:
@@ -647,9 +730,10 @@ For idd-figures:
   tick style (650e667).
 - Closed 2026-12-08: the four other old exceptions (`lines_panel` 456d804,
   `composition_panel` 6ae2da3, `scatter_panel` d104bd8, `beeswarm_panel` f50d1de).
-- `histogram_panel` and `hexbin_panel` count rows into bins. Claude's reading is that this
-  is how those marks are made; Bobby has not ruled on it.
-- `bars_panel` with `lo` / `hi` calls `interval_bars` for every hue level, also for a level
+- Closed 2026-12-10: no painter computes what it draws. The counts of `histogram_panel`
+  and `hexbin_panel` went to helpers on 2026-12-09 and the rest on 2026-12-10 (Bobby's
+  ruling of that day: "a painter does no math" is a hard rule).
+- `bars_panel` with an interval calls `interval_bars` for every hue level, also for a level
   whose ends are all missing: an empty layer, nothing drawn. It could skip the call.
 - Closed 2026-12-08: `facet_grid` takes each panel's scale from a function of the panel
   (abeae4c), for a grid with one log panel.
@@ -668,3 +752,8 @@ For Bobby, in their repo:
 - Type 12 raises where a unit has no row at some year, and types 12 and 31 where a share is
   missing or negative (`areas_panel`'s contract: a stack with a hole has no defined shape).
   The old painters drew such a frame as given. No driver case has one.
+- 2026-12-09: the worktree branch `idd-figures-roles-20261209` (section above) is to be
+  merged after idd-figures is pushed and their lock is upgraded (`uv lock --upgrade-package
+  idd-figures`), then re-checked against the installed package.
+- 2026-12-10: before that merge the branch needs the second round set out in the section
+  above (eight modules), since idd-figures' painters changed again that day.

@@ -10,17 +10,26 @@ cross-repo palette reconciliation is a separate task.
 
 from __future__ import annotations
 
-import matplotlib.pyplot as plt
 import numpy as np
 from matplotlib.lines import Line2D
 
 from idd_figures.lib import example_data as ed
 from idd_figures.lib.frames import panel_slice
-from idd_figures.lib.layouts.grids import cell, facet_grid, grid, label, legend, paint, panel_grid
+from idd_figures.lib.helpers.bars import range_bar_positions, range_dot_positions
+from idd_figures.lib.helpers.ticks import category_ticks
+from idd_figures.lib.layouts.grids import (
+    axes_call,
+    cell,
+    facet_grid,
+    grid,
+    label,
+    legend,
+    paint,
+    panel_grid,
+)
 from idd_figures.lib.numbers import shared_scale
 from idd_figures.lib.painters.annotations import reference_lines
 from idd_figures.lib.painters.bars import range_bars_panel
-from idd_figures.lib.painters.layers import layers_panel
 from idd_figures.lib.painters.lines import lines_panel, plot_lines
 from idd_figures.lib.painters.scatter import plot_scatter, scatter_panel
 from idd_figures.lib.painters.trajectory import plot_trajectory
@@ -63,9 +72,9 @@ FORECAST_LINES = {
     "colors": SSP_COLORS,
 }
 #: The line at the last observed year (``reference_lines`` arguments), drawn over
-#: the series as a second layer of each forecast panel.
+#: the series as the second painter call of each forecast panel.
 FORECAST_ANCHOR = {"v": 2023, "color": "grey", "linestyle": ":", "linewidth": 0.8, "zorder": 2}
-#: The x margin of a forecast panel, set by the figure function on each Axes.
+#: The x margin of a forecast panel, a value its cell puts on the Axes.
 FORECAST_X_MARGIN = 0.01
 
 SR_COLORS = {
@@ -82,11 +91,23 @@ def _forecast_legend():
 
 
 def _forecast_layers(*, show_ci):
-    """A forecast panel's two painter calls: the series, then the anchor line."""
+    """A forecast panel's two painters with their options: the series, then the anchor line."""
     return [
         (lines_panel, {**FORECAST_LINES, "show_ci": show_ci}),
         (reference_lines, FORECAST_ANCHOR),
     ]
+
+
+def _forecast_paints(rows, *, show_ci):
+    """A forecast cell's content: the two painter calls on ``rows``, in order."""
+    return [
+        paint(painter, rows, **options) for painter, options in _forecast_layers(show_ci=show_ci)
+    ]
+
+
+def _x_margin():
+    """The forecast x margin as a cell's ``axes=``: a value the cell puts on its Axes."""
+    return [axes_call("margins", x=FORECAST_X_MARGIN)]
 
 
 def _in_units(d, scale):
@@ -100,13 +121,6 @@ def _in_units(d, scale):
         return d
     multiplier, _suffix = scale
     return d.assign(**{name: d[name] * multiplier for name in ("mid", "lo", "hi")})
-
-
-def _set_x_margin(fig):
-    """Set the forecast x margin on every Axes of ``fig`` that holds lines."""
-    for ax in fig.axes:
-        if ax.lines:
-            ax.margins(x=FORECAST_X_MARGIN)
 
 
 # ── reference builders ───────────────────────────────────────────────────────
@@ -134,19 +148,17 @@ def exemplar_forecast_superregion_facet(panel_data=None, *, measure="mort", metr
     groups = [g for g in sorted(panel_data["group"].unique()) if g != "Global"]
     d = panel_slice(panel_data, {"measure": measure, "metric": metric, "group": groups})
     vscale = shared_scale(d[["mid", "hi"]]) if metric == "count" else None
-    fig = facet_grid(
+    return facet_grid(
         _in_units(d, vscale),
-        layers_panel,
+        _forecast_layers(show_ci=False),
         col="group",
         ncol=3,
         sharey=True,
-        panel_kwargs={"layers": _forecast_layers(show_ci=False)},
+        axes=_x_margin(),
         titles=lambda info: info["group"],
         figsize=(13, 6),
         suptitle=f"made-up forecast — {measure}/{metric}",
     )
-    _set_x_margin(fig)
-    return fig
 
 
 def exemplar_forecast_all_plus_each(
@@ -161,9 +173,10 @@ def exemplar_forecast_all_plus_each(
     cells = [
         cell(
             (0, 0),
-            paint(layers_panel, base, layers=_forecast_layers(show_ci=False)),
+            _forecast_paints(base, show_ci=False),
             name="all",
             title="All SSPs",
+            axes=_x_margin(),
         )
     ]
     for k, s in enumerate(ssps):
@@ -172,15 +185,15 @@ def exemplar_forecast_all_plus_each(
         cells.append(
             cell(
                 (i, j),
-                paint(layers_panel, sub, layers=_forecast_layers(show_ci=True)),
+                _forecast_paints(sub, show_ci=True),
                 title=s,
                 sharex="all",
                 sharey="all",
+                axes=_x_margin(),
             )
         )
     spec = grid((2, 2), cells, wspace=0.18, hspace=0.3)
     fig = panel_grid(spec, figsize=(12, 8))
-    _set_x_margin(fig)
     fig.suptitle(f"{group} — {measure}/{metric}")
     return fig
 
@@ -189,11 +202,13 @@ def exemplar_scatter(df=None):
     """AROC-style scatter: progeny sized by population, national overlaid."""
     df = ed.make_scatter_df() if df is None else df
     prog, base = df[df["level"] == 5], df[df["level"] == 3]
+    # a size that is a function of a column is the caller's math: a column of its own
+    prog = prog.assign(dot=size_by_logpop(prog["weight"]))
     ax = plot_scatter(
         prog,
         x="x",
         y="y",
-        size=("weight", size_by_logpop),
+        size="dot",
         color="C1",
         alpha=0.5,
         ref_lines={"h": 0, "v": prog["x"].mean()},
@@ -216,10 +231,10 @@ def exemplar_left_behind(df=None):
 
     xmin, ymin = df["x"].min(), df["y"].min()
     ax = plot_scatter(
-        df,
+        df.assign(dot=prob_sizes(df["bad_prob"])),
         x="x",
         y="y",
-        size=("bad_prob", prob_sizes),
+        size="dot",
         color="C1",
         alpha=0.7,
         shade={
@@ -260,45 +275,59 @@ def exemplar_range_bars_two_panel(stats_df=None, values_df=None):
     """Two-panel dispersion: absolute range bars (top) + log2 relative (bottom).
 
     The painter draws what it is given, so everything else is done here, as a
-    caller does it: the ranking, the division by the group's mean, the log2
-    scale (declared on the cell), the line at 1 (a layer), the limits and the
-    upright names.
+    caller does it: the ranking, the division by the group's mean, the place of
+    every bar and unit dot (the two helpers), and the values each cell puts on
+    its Axes (the log2 scale, the limits, the y label, the groups' names upright
+    under their ticks). The line at 1 is a second painter call in the cell.
     """
     if stats_df is None:
         stats_df, values_df = ed.make_dispersion_stats()
     ranked = stats_df[stats_df["year_id"] == 2023].sort_values("med")["A0_location_id"]
-    common = {
+    place = {
         "group_col": "A0_location_id",
         "years": (2000, 2023),
         "group_order": ranked.tolist(),
+    }
+    look = {
+        "years": (2000, 2023),
+        "group_col": "A0_location_id",
         "color_by": "super_region_name",
         "colors": SR_COLORS,
     }
     statistics = ["lo", "hi", "med", "mean"]
     over_mean = stats_df.assign(**{s: stats_df[s] / stats_df["mean"] for s in statistics})
-    relative = [
-        (range_bars_panel, {**common, "ylabel": "relative to group mean"}),
-        (reference_lines, {"h": 1, "color": "k", "zorder": 2}),
-    ]
+    named = stats_df.drop_duplicates("A0_location_id").set_index("A0_location_id")["group_name"]
+    names = category_ticks([named[group] for group in ranked], rotation=90, fontsize=8)
     cells = [
-        cell((0, 0), paint(range_bars_panel, stats_df, values_df=values_df, **common), name="abs"),
+        cell(
+            (0, 0),
+            paint(
+                range_bars_panel,
+                range_bar_positions(stats_df, **place),
+                values_df=range_dot_positions(values_df, **place),
+                **look,
+            ),
+            name="abs",
+            xlim=(-0.7, len(ranked) - 0.3),  # the two panels share the x-axis
+            ylim={"bottom": 0},
+            xticks=names,
+        ),
         cell(
             (1, 0),
-            paint(layers_panel, over_mean, layers=relative),
+            [
+                paint(range_bars_panel, range_bar_positions(over_mean, **place), **look),
+                paint(reference_lines, None, h=1, color="k", zorder=2),
+            ],
             name="rel",
             sharex="abs",
             yscale={"value": "log", "base": 2},
+            ylim=(0.25, 4),
+            ylabel="relative to group mean",
+            xticks=names,
         ),
     ]
     spec = grid((2, 1), cells, height_ratios=[3, 1], hspace=0.08, margins={"bottom": 0.16})
-    fig = panel_grid(spec, figsize=(8, 10))
-    absolute, below = fig.axes_by_name["abs"], fig.axes_by_name["rel"]
-    absolute.set_xlim(-0.7, len(ranked) - 0.3)  # the two panels share the x-axis
-    absolute.set_ylim(0, None)
-    below.set_ylim(0.25, 4)
-    for ax in (absolute, below):
-        plt.setp(ax.get_xticklabels(), rotation=90, fontsize=8)
-    return fig
+    return panel_grid(spec, figsize=(8, 10))
 
 
 def exemplar_nested_grid(panel_data=None, *, figsize=(12, 11)):
@@ -325,9 +354,10 @@ def exemplar_nested_grid(panel_data=None, *, figsize=(12, 11)):
                 inner.append(
                     cell(
                         (r, 0),
-                        paint(layers_panel, d, layers=_forecast_layers(show_ci=False)),
+                        _forecast_paints(d, show_ci=False),
                         name=(count_name if metric == "count" else None),
                         sharex=(count_name if metric == "rate" else None),
+                        axes=_x_margin(),
                     )
                 )
             cells.append(cell((i + 1, j + 1), grid((2, 1), inner, hspace=0.1)))
@@ -342,9 +372,7 @@ def exemplar_nested_grid(panel_data=None, *, figsize=(12, 11)):
         wspace=0.18,
         hspace=0.25,
     )
-    fig = panel_grid(spec, figsize=figsize)
-    _set_x_margin(fig)
-    return fig
+    return panel_grid(spec, figsize=figsize)
 
 
 def exemplar_composition(df=None):

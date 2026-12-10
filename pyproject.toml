@@ -110,6 +110,11 @@ python_version = "3.12"
 ignore_missing_imports = true
 check_untyped_defs = true
 exclude = ["^attic/", "^src/idd_figures/idd_beeswarm\\.py$"]  # same quarantine as ruff
+# A helper and a painter of the same mark have test files of the same name, and
+# tests/ is not a package (pytest runs in importlib mode, below): name each file by
+# its path from the repository root, or from src/.
+mypy_path = "$MYPY_CONFIG_FILE_DIR/src"
+explicit_package_bases = true
 
 # The beeswarm solver is imported elsewhere, so mypy follows it past the file
 # exclude — silence it at the module level until it is absorbed or retired.
@@ -118,5 +123,8 @@ module = "idd_figures.idd_beeswarm"
 ignore_errors = true
 
 [tool.pytest.ini_options]
+# importlib mode: a helper and a painter of the same mark have test files of the
+# same name (tests/lib/helpers/test_histogram.py, tests/lib/painters/test_histogram.py).
+addopts = ["--import-mode=importlib"]
 testpaths = ["tests"]
 python_files = ["test_*.py"]

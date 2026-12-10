@@ -6,11 +6,25 @@ Painters never own the Figure, never save, and never set the axes *position* (th
 layout owns geometry). Data prep (loading, merging, masking, reprojection) is the
 caller's job — these receive prepared GeoDataFrames / 2-D arrays.
 
+Math before they can draw: the classes of a binned map (the bin a value falls
+in, the colours and the labels of the bins), and the cut of a layer that covers
+the globe (the disputed boundaries) to the map's extent. Helpers, recommended in
+the caller: :func:`idd_figures.lib.bins.clip_to_bins`,
+:func:`idd_figures.lib.bins.map_bin_labels`,
+:func:`idd_figures.lib.colors.binned_colormap`,
+:func:`idd_figures.lib.helpers.maps.clip_to_extent`. Axes precondition: a cartopy
+GeoAxes whose extent and aspect are set. The painters set nothing on the Axes:
+the extent, the aspect and an ``ocean="fill"`` background (the Axes' face
+colour) are the cell's values, which
+:func:`idd_figures.lib.layouts.maps.map_axes_calls` lists and
+:func:`idd_figures.lib.layouts.maps.map_cell` asks for.
+
 zorder discipline (load-bearing): ocean = 0, data (choropleth/raster) = 2,
-boundaries on top. Painters never touch the aspect: the LAYOUT sets it explicitly
-and derives the cell box to match the extent ("no automatic anything",
-.claude/DECISIONS.md 2026-08-02) — a mismatched box letterboxes visibly and the
-layout's guard raises.
+boundaries on top. Painters never touch the aspect: geopandas is told to leave
+it (``aspect=None``) and the raster is drawn at the aspect the Axes has. The
+LAYOUT sets it explicitly and derives the cell box to match the extent ("no
+automatic anything", .claude/DECISIONS.md 2026-08-02) — a mismatched box
+letterboxes visibly and the layout's guard raises.
 """
 
 from __future__ import annotations
@@ -20,7 +34,6 @@ import copy as _copy
 import cartopy.crs as ccrs
 import cartopy.feature as cfeature
 import numpy as np
-from shapely.geometry import box
 
 from idd_figures.lib.styles import style_kwargs
 
@@ -51,14 +64,17 @@ _MISSING = {  # polygons without a value: fill, hatch and outline
 }
 
 
+OCEAN_COLOR = "#A6B6DC"
+OCEAN_ALPHA = 0.5
+
+
 def basemap_painter(
     ax,
     *,
-    extent,
     ocean=True,
     lakes=False,
-    ocean_color="#A6B6DC",
-    ocean_alpha=0.5,
+    ocean_color=OCEAN_COLOR,
+    ocean_alpha=OCEAN_ALPHA,
     coastlines=False,
     borders=False,
     base_admin_gdf=None,
@@ -69,24 +85,21 @@ def basemap_painter(
     admin1_style=None,
     backdrop_style=None,
 ):
-    """Set the map extent + optional ocean / coastlines / borders / grey admin backdrop.
+    """Draw the optional ocean / coastlines / borders / grey admin backdrop of a map.
 
-    ``extent`` is ``[lon_min, lon_max, lat_min, lat_max]``. ``base_admin_gdf`` is drawn as
+    The extent of ``ax`` is set before this is called (the cell's; see the module
+    docstring). ``base_admin_gdf`` is drawn as
     a light-grey filled backdrop (the "no-data" base), ``admin1_gdf`` as thin outlines.
     ``ocean``/``lakes``/``coastlines``/``borders`` use Natural Earth data (network on first
-    use), so they can be toggled off for offline/preview rendering. ``ocean="fill"`` paints
-    the axes background with ``ocean_color`` instead — no Natural Earth, offline-safe; land
-    covers it, so anything undrawn reads as water. ``lakes`` is drawn above
+    use), so they can be toggled off for offline/preview rendering. With ``ocean="fill"``
+    the ocean is the Axes' own background in ``ocean_color`` instead (no Natural Earth,
+    offline-safe; land covers it, so anything undrawn reads as water): a face colour is
+    the cell's to set, so the painter then draws no ocean. ``lakes`` is drawn above
     the data so inland water bodies read as water rather than filled land. The ``*_style``
     dicts (``lib.styles`` vocabulary: color/linewidth/linestyle/alpha, plus edgecolor for
     the backdrop fill) override the drawn defaults per concern, key by key.
     """
-    from matplotlib.colors import to_rgba
-
-    ax.set_extent(extent, crs=_PC)
-    if ocean == "fill":
-        ax.set_facecolor(to_rgba(ocean_color, ocean_alpha))
-    elif ocean:
+    if ocean and ocean != "fill":
         ax.add_feature(cfeature.OCEAN, facecolor=ocean_color, alpha=ocean_alpha, zorder=0)
     if lakes:
         # drawn ABOVE the data (zorder 5 > data 2) so inland water reads as water, not filled land
@@ -102,11 +115,11 @@ def basemap_painter(
     if base_admin_gdf is not None:
         kw = {"color": admin_backdrop_color, "edgecolor": "black", "linewidth": 0}
         kw.update(style_kwargs(backdrop_style, _FILL, "backdrop_style"))
-        base_admin_gdf.plot(ax=ax, transform=_PC, zorder=1, **kw)
+        base_admin_gdf.plot(ax=ax, transform=_PC, zorder=1, aspect=None, **kw)
     if admin1_gdf is not None:
         kw = {"color": "darkgrey", "linewidth": 0.25}
         kw.update(style_kwargs(admin1_style, _LINE, "admin1_style"))
-        admin1_gdf.boundary.plot(ax=ax, transform=_PC, zorder=1, **kw)
+        admin1_gdf.boundary.plot(ax=ax, transform=_PC, zorder=1, aspect=None, **kw)
     return ax
 
 
@@ -148,6 +161,7 @@ def choropleth_painter(
         "linewidth": linewidth,
         "transform": _PC,
         "zorder": zorder,
+        "aspect": None,  # geopandas then leaves the Axes' aspect as the cell set it
     }
     missing = {
         key: value
@@ -167,7 +181,12 @@ def choropleth_painter(
     gdf.plot(**plot_kw)
     if boundary_gdf is not None:
         boundary_gdf.boundary.plot(
-            ax=ax, color=boundary_color, linewidth=boundary_lw, transform=_PC, zorder=zorder + 1
+            ax=ax,
+            color=boundary_color,
+            linewidth=boundary_lw,
+            transform=_PC,
+            zorder=zorder + 1,
+            aspect=None,
         )
     return ax
 
@@ -203,6 +222,9 @@ def raster_painter(
         cmap = _copy.copy(cmap)
         cmap.set_bad(color=masked_color, alpha=masked_alpha)
     kw = {"cmap": cmap, "transform": _PC, "extent": extent, "origin": origin, "zorder": zorder}
+    # Axes.imshow sets the Axes' aspect to whatever it is passed (matplotlib's
+    # "image.aspect" setting when nothing is): it is passed the one the Axes has.
+    kw["aspect"] = ax.get_aspect()
     if norm is not None:
         kw["norm"] = norm
     else:
@@ -210,7 +232,12 @@ def raster_painter(
     ax.imshow(arr, **kw)
     if boundary_gdf is not None:
         boundary_gdf.boundary.plot(
-            ax=ax, color=boundary_color, linewidth=boundary_lw, transform=_PC, zorder=zorder + 1
+            ax=ax,
+            color=boundary_color,
+            linewidth=boundary_lw,
+            transform=_PC,
+            zorder=zorder + 1,
+            aspect=None,
         )
     return ax
 
@@ -219,21 +246,21 @@ def disputed_boundary_painter(
     ax,
     disputed_gdf,
     *,
-    extent,
     color="darkgrey",
     linewidth=0.25,
     linestyle="--",
     alpha=1.0,
     zorder=3,
 ):
-    """Overlay disputed boundaries as dashed lines, CLIPPED to ``extent`` first; return ``ax``.
+    """Overlay disputed boundaries as dashed lines; return ``ax``.
 
-    The clip is essential — without it, disputed lines from the whole globe would be drawn.
+    Every line of ``disputed_gdf`` is drawn (an empty frame draws nothing). A
+    layer that covers the globe is cut to the map's extent before this is
+    called: :func:`idd_figures.lib.helpers.maps.clip_to_extent`. Without the cut
+    the disputed lines of the whole globe are handed to the renderer.
     """
-    bbox = box(extent[0], extent[2], extent[1], extent[3])
-    clipped = disputed_gdf.clip(bbox)
-    if len(clipped):
-        clipped.boundary.plot(
+    if len(disputed_gdf):
+        disputed_gdf.boundary.plot(
             ax=ax,
             color=color,
             linewidth=linewidth,
@@ -241,6 +268,7 @@ def disputed_boundary_painter(
             alpha=alpha,
             transform=_PC,
             zorder=zorder,
+            aspect=None,
         )
     return ax
 
@@ -286,7 +314,12 @@ def map_cell_painter(
     The composite painter both ``map_panel`` and ``map_facet`` paint into a
     layout-created GeoAxes (``_data`` exists so ``paint(map_cell_painter, None,
     ...)`` works directly). ``draw_data=False`` skips the expensive data draw
-    for layout iteration. Never touches aspect or the Figure.
+    for layout iteration. Never touches aspect or the Figure. ``extent`` is the
+    extent the cell has set on ``ax`` (the painter sets none): a raster given
+    without its own extent fills it. ``disputed_gdf`` is drawn as given: it is
+    cut to the extent before this is called
+    (:func:`idd_figures.lib.helpers.maps.clip_to_extent`; ``map_cell``,
+    ``map_panel`` and ``map_facet`` do it).
 
     Every drawn style is reachable through its concern dict (``lib.styles``
     vocabulary, unknown keys raise): ``ocean_style`` {color, alpha} (also fills
@@ -301,7 +334,6 @@ def map_cell_painter(
     """
     basemap_painter(
         ax,
-        extent=extent,
         ocean=ocean,
         lakes=lakes,
         coastlines=coastlines,
@@ -353,7 +385,6 @@ def map_cell_painter(
             disputed_boundary_painter(
                 ax,
                 disputed_gdf,
-                extent=extent,
                 **style_kwargs(disputed_style, _LINE, "disputed_style"),
             )
     if panel_letter:

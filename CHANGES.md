@@ -6,22 +6,450 @@ caller writes instead. Additions (new painters, layouts and options) are not lis
 commits of 2026-12-07 added many and left default calls drawing what they drew before
 (compared pixel for pixel at the time); `integrations/idd-lsae-hdi/ledger.md` names them.
 
-Every entry below applies one division of work (rulings of 2026-12-07 and 2026-12-08):
+Every entry below applies one division of work, set out in `ROLES.md` (rulings of
+2026-12-07 to 2026-12-10):
 
-- A **painter** is handed an Axes and draws marks on it. It computes no statistic, and sets
-  no scale, limit, margin, grid or tick style.
-- The **layout** makes the Axes: position, size, projection, sharing, title, scale
-  (`cell(..., yscale="log")`).
-- The **caller** (a figure function) prepares the values, sets limits, margins and tick
-  style on the Axes, and saves.
+- The **caller** (a figure function) prepares the rows, runs the math that needs only the
+  rows (with a helper from `idd_figures.lib.helpers`), and chooses the values of each Axes:
+  limits, ticks, labels, grid.
+- The **layout** makes the Figure and every Axes. Its cell puts the caller's values on the
+  Axes (`cell(..., xlim=(0, 1), ylabel="Deaths", yscale="log")`) and runs the cell's
+  painters in order.
+- A **painter** is handed an Axes and rows of data and adds marks. It does no math and
+  sets nothing on the Axes.
 
 A second mark on the same Axes (a reference line, a shaded region) is a second painter
-call. In a grid, several painter calls in one cell are the layers of `layers_panel`:
-`paint(layers_panel, df, layers=[(painter, options), (painter, options, other_data), ...])`.
+call. In a grid a cell takes a list of them:
+`cell(at, [paint(painter, rows, **options), paint(other_painter, other_rows, **options)])`.
+`layers_panel` draws the same list as one painter and still works.
 
-The standalone figure functions (`plot_lines`, `plot_scatter`, `plot_composition`,
-`idd_beeswarm`) make these calls themselves and draw what they drew before. A consumer that
-calls only those changes nothing, except for the default order (last entry).
+The standalone figure functions (`plot_lines`, `plot_scatter`, `plot_trajectory`,
+`plot_range_bars`, `plot_composition`, `idd_beeswarm`, `map_panel`, `map_facet`) make these
+calls themselves
+and draw what they drew before. A consumer that calls only those, with none of the options
+an entry lists as removed, changes nothing, except for the default order (last entry).
+
+## 2026-12-10
+
+A painter does no math (ruling of 2026-12-10; `ROLES.md`, "The rule"). These entries move
+what the painters still computed to helpers that the caller runs, and what two painters
+still changed on the Axes to the layout. Each replacement below draws what the old call
+drew (compared pixel for pixel) unless its entry says otherwise.
+
+### `bars_panel` draws the bars it is given
+
+Removed from the painter (a TypeError): `x=`, `x_order=`, `arrangement=`, `offset=`,
+`base=`, `lo=`, `hi=`. They are the helper's, which returns each row with its bar's
+`position`, `start` and `width`:
+
+```python
+from idd_figures.lib.helpers.bars import bar_positions
+
+placed = bar_positions(df, x="country", value="value", hue="part")
+cell(
+    (0, 0),
+    paint(bars_panel, placed, value="value", hue="part"),
+    xticks=category_ticks(level_order(df["country"])),
+)
+
+placed = bar_positions(df, x="country", value="value", interval=("lo", "hi"))   # was lo=, hi=
+bars_panel(ax, placed, value="value", interval=("interval_lo", "interval_hi"))
+```
+
+`bar_positions` takes `x_order`, `hue_order`, `arrangement`, `width`, `offset` and `base`
+as the painter did, and raises what it raised for two rows of one bar. `by=` names the
+columns of a facet's panels, so that each panel is placed by itself. `hue`, `hue_order`,
+`colors`, `labels`, `horizontal` and the style options stay with the painter.
+
+### `range_bars_panel` draws the bars and the dots where its rows say
+
+Removed from the painter (a TypeError): `group_order=`, `pair_offset=`, `seed=`. Two
+helpers give the bars and the unit dots their positions:
+
+```python
+from idd_figures.lib.helpers.bars import range_bar_positions, range_dot_positions
+
+place = {"group_col": "location_id", "years": (2000, 2023), "group_order": ranked}
+bars = range_bar_positions(stats_df, **place)
+dots = range_dot_positions(values_df, **place, seed=0)
+range_bars_panel(ax, bars, years=(2000, 2023), group_col="location_id", values_df=dots)
+```
+
+`pair_offset=` goes to both helpers. `bar_width=`, when it is not the default, goes to the
+helpers and to the painter (the helpers space the pair by it; the painter draws the mean
+tick that wide). `group_col=` is needed by the painter only with `values_df=`. A
+`group_order` that names a group without rows was an error; the group now keeps its
+position and nothing is drawn there. `plot_range_bars` takes what it took and makes these
+calls.
+
+### `areas_panel` draws the bands it is given
+
+Removed from the painter (a TypeError): `value=`. The helper stacks the series and returns
+each row with its band's `bottom` and `top`:
+
+```python
+from idd_figures.lib.helpers.areas import stack_bands
+
+bands = stack_bands(df, x="year_id", value="deaths", hue="cause")       # hue_order= as it was
+cell((0, 0), paint(areas_panel, bands, x="year_id", hue="cause"))
+```
+
+The helper raises what the painter raised: a series with no row, or more than one, at an
+x; a missing or negative height. `by=` names the columns of a facet's panels.
+
+### `heatmap_panel` draws the cells it is given
+
+Removed from the painter (a TypeError): `x_order=`, `y_order=`. `x` and `y` now name the
+cell's whole-number position on each axis (default `"column"` and `"row"`), which a helper
+gives the cells of a table. A call that passes category names there raises a ValueError;
+one whose categories are whole numbers (years) raises nothing and draws each cell at that
+number. With `fmt=`, the painter no longer chooses black or white for each text:
+`text_color=` names a column of colors, which a second helper makes.
+
+```python
+from idd_figures.lib.helpers.heatmap import heatmap_cells, text_tones
+
+cells = heatmap_cells(table, x="year", y="cause")               # x_order=, y_order= as they were
+cells = text_tones(cells, value="rate", cmap="magma")           # for fmt=: the painter's cmap and norm
+cell(
+    (0, 0),
+    paint(heatmap_panel, cells, value="rate", cmap="magma", fmt="{:.2f}", text_color="text_color"),
+    xticks=category_ticks(level_order(table["year"])),
+    yticks=category_ticks(level_order(table["cause"]), reverse=True),   # first row at the top
+)
+```
+
+`heatmap_cells` raises what the painter raised for two rows of one cell; `by=` names the
+columns of a facet's panels. Without `text_color=` the texts are `text_style`'s color, or
+matplotlib's default.
+
+### `lines_panel` and `trajectory_panel` join the rows in the order given
+
+Removed: `lines_panel(sort=)` and `trajectory_panel(order=)` (a TypeError). A `lines_panel`
+call that passed no `sort` raises nothing and changes as well: the painter sorted each
+line's rows by x by default and now joins them as they come.
+
+```python
+from idd_figures.lib.helpers.order import sort_within
+
+ordered = sort_within(df, "year_id", within="location_id")
+lines_panel(ax, ordered, x="year_id", value="mid", hue="location_id")
+trajectory_panel(
+    ax, ordered, x="level", y="aid", group="location_id",
+    end_col="year_id", end_values=(2000, 2023),             # was order="year_id", end_values=...
+)
+```
+
+`trajectory_panel(end_values=)` named two values of `order`; it now goes with `end_col=`,
+the column those values are in. Without them the end markers are on each path's first and
+last row. `plot_lines` (its `sort=True`) and `plot_trajectory` (its `order=`) sort as
+before. `facet_grid` hands each panel its rows in the frame's order: sort the frame first.
+
+### `composition_panel` writes no text and `composition_arrows_panel` scales nothing
+
+Removed: `composition_panel(text=, text_where=, text_style=)` (a TypeError). A text beside
+points is `point_labels`, on positions that the cell computes on its ternary Axes:
+
+```python
+from idd_figures.lib.helpers.composition import scale_shares, ternary_xy
+from idd_figures.lib.painters.annotations import point_labels
+
+cell(
+    (0, 0),
+    [
+        paint(composition_panel, df, components=components, color_col="value"),
+        paint(point_labels, on_axes(ternary_xy, df, components=components),
+              x="x", y="y", text="name"),
+    ],
+    projection="ternary",
+)
+```
+
+`text_where` is `point_labels`' `where=`, and the keys of `text_style` are its keyword
+arguments. `plot_composition` takes `text=`, `text_where=` and `text_style=` as before.
+
+`composition_arrows_panel` scaled each end of an arrow to the Axes' `ternary_sum`. It now
+raises a ValueError for an end that does not sum to it; the caller scales first:
+
+```python
+on_scale = scale_shares(df, start, end)          # total= the Axes' ternary_sum when it is not 1
+composition_arrows_panel(tax, on_scale, start=start, end=end)
+```
+
+### The map painters cut nothing and leave the aspect as set
+
+Removed: `disputed_boundary_painter(extent=)` (a TypeError). The painter draws the lines
+it is given, as does `map_cell_painter(disputed_gdf=)`, which cut them to its `extent`. A
+caller that paints either on a cell or an Axes of its own cuts first:
+
+```python
+from idd_figures.lib.helpers.maps import clip_to_extent
+
+disputed_boundary_painter(ax, clip_to_extent(disputed_gdf, extent))
+```
+
+`map_cell`, `map_panel` and `map_facet` cut before they paint and draw what they drew.
+
+The map painters no longer change the aspect of their Axes (geopandas set it from the
+map's latitude), and a cell sets nothing after its painters: `Paint.aspect` is removed, and
+`map_axes_calls(extent)` now sets the aspect to 1 with the extent, before painting. This
+changes the picture in two places. A cell of the caller's own with
+`axes=map_axes_calls(extent)` kept the aspect geopandas left and now has aspect 1, which
+is what `map_cell` draws. A GeoAxes the caller made keeps the aspect it had before the
+painter was called (1, unless the caller set another).
+
+### `bin_legend_panel` draws swatches, and a color bar is the layout's
+
+The painter takes one row per swatch and no longer lays the swatches out or draws a color
+bar. Removed from it (a TypeError): `colors=`, `labels=`, `spacing=`, `margin=`,
+`bin_bottom=`, `bin_top=`, `label_gap=`, and the color-bar options `mappable=`,
+`use_colorbar=`, `orientation=`, `cbar_label=`, `cbar_label_fontsize=`, `ticks=`.
+
+```python
+from idd_figures.lib.helpers.legend import bin_swatches
+
+cell((1, 0), paint(bin_legend_panel, bin_swatches(colors, labels)),
+     axes=[axes_call("axis", "off")])
+cell((1, 0), bin_legend_cell(colors=colors, labels=labels))      # the same, in one call
+```
+
+`bin_swatches` takes the layout options the painter took. `bin_legend_cell` takes every
+option it took and draws what it drew, the color bar included
+(`bin_legend_cell(mappable=mappable, use_colorbar=True)`): that form is now the layout's
+color-bar slot, `colorbar(mappable, inset=(left, bottom, width, height),
+bar_calls=[axes_call(...)])`, which draws the bar in that part of its cell. `map_panel` and
+`map_facet` build their legends with `bin_legend_cell`.
+
+## 2026-12-09
+
+These entries move two things out of the painters (the entries of 2026-12-10, above,
+finish both). Math goes to helpers that the caller runs (`idd_figures.lib.helpers`). What a painter set on the Axes (axis labels, the names
+of category ticks, a map's extent) goes to the cell, which takes it as values:
+`cell(at, content, xlim=, ylim=, xticks=, yticks=, xlabel=, ylabel=, grid=,
+axes=[axes_call(method, ...)])`. `facet_grid` takes the same for its panels. On an Axes
+the caller made itself, the same values are set with `ax.set(...)` before the painter is
+called.
+
+### Axis labels are the cell's
+
+Removed (a TypeError): `xlabel=` and `ylabel=` from `lines_panel`, `scatter_panel`,
+`areas_panel`, `trajectory_panel`, `heatmap_panel`, `bars_panel` and `histogram_panel`;
+`ylabel=` from `range_bars_panel`.
+
+```python
+cell((0, 0), paint(lines_panel, df, x="year_id", value="mid"), xlabel="Year", ylabel="Deaths")
+
+lines_panel(ax, df, x="year_id", value="mid")        # on an Axes the caller made
+ax.set(xlabel="Year", ylabel="Deaths")
+```
+
+`facet_grid` has its own `xlabel=` and `ylabel=`; a label in `panel_kwargs` is the same
+TypeError. `plot_lines`, `plot_scatter`, `plot_trajectory` and `plot_range_bars` take
+`xlabel=` / `ylabel=` as before.
+
+### Category names are the cell's ticks
+
+`bars_panel`, `range_bars_panel` and `heatmap_panel` no longer name their ticks. Category
+`k` is drawn at position `k`, and the Axes shows numbers there until the names are given.
+`range_bars_panel(name_col=)` is removed (a TypeError). (The code is in the form of
+2026-12-10, when the positions became a helper's: see the entries above.)
+
+```python
+from idd_figures.lib.frames import level_order
+from idd_figures.lib.helpers.bars import bar_positions
+from idd_figures.lib.helpers.heatmap import heatmap_cells
+from idd_figures.lib.helpers.ticks import category_ticks
+
+cell(
+    (0, 0),
+    paint(bars_panel, bar_positions(df, x="country", value="value"), value="value"),
+    xticks=category_ticks(level_order(df["country"])),     # yticks= for horizontal bars
+)
+cell(
+    (0, 1),
+    paint(heatmap_panel, heatmap_cells(table, x="year", y="cause"), value="rate"),
+    xticks=category_ticks(level_order(table["year"])),
+    yticks=category_ticks(level_order(table["cause"]), reverse=True),   # first row at the top
+)
+```
+
+The names are listed in the order the helper places them (`x_order`, `y_order`,
+`group_order`, when the call passes one). `category_ticks` passes text options on (`rotation=90, fontsize=8`). On
+an Axes the caller made: `ax.set_xticks(**category_ticks(names))`. `plot_range_bars` takes
+`name_col=` and names the groups as before.
+
+### `histogram_panel` draws the bins it is given
+
+Removed (a TypeError): `value=`, `weights=`, `bins=`, `density=`. The painter takes one row
+per bin (`left`, `right`, `height`), which the helper counts:
+
+```python
+from idd_figures.lib.helpers.histogram import histogram_bins
+
+bins = histogram_bins(df, value="x", bins=30)          # weights=, density= as they were
+cell((0, 0), paint(histogram_panel, bins, color="0.4"))
+```
+
+The old painter read the x scale from the Axes; the helper is told it
+(`histogram_bins(..., scale="log")`, with the cell's `xscale="log"`). `by=` counts each
+group of rows with the same edges. In `pair_grid`, the binning options that were in
+`histogram_kwargs` go in the new `bins_kwargs`.
+
+### `hexbin_panel` is `hexbin_bins` and `polygons_panel`
+
+`idd_figures.lib.painters.hexbin` is removed (an ImportError). The helper counts the
+hexagons and returns their vertices; the new painter `polygons_panel` draws them.
+
+```python
+from idd_figures.lib.helpers.hexbin import hexbin_bins
+from idd_figures.lib.painters.polygons import polygons_panel
+
+hexagons = hexbin_bins(df, x="x", y="y", gridsize=40)      # extent=, mincnt= as they were
+cell((0, 0), paint(polygons_panel, hexagons, x="x", y="y", polygon="bin", value="count"))
+```
+
+`cmap`, `norm`, `linewidths` and `alpha` are `polygons_panel`'s. The old painter read the
+scales from the Axes; the helper is told them (`xscale="log"`, with the same scale on the
+cell). Two things draw differently: a `base` declared for a log axis is kept (the old
+painter put the axis back on base 10), and the automatic limits are matplotlib's margins
+around the hexagons where they were the ones `Axes.hexbin` set. A caller that needs a
+given frame passes `xlim` / `ylim`.
+
+### `pies_panel` draws the wedges it is given
+
+Removed from the painter (a TypeError): `angle=`, `radius=`, `hue_order=`, `full_value=`,
+`scale=`, `start_angle=`. They are the helper's, which adds the columns `start`, `sweep`
+and `size` that the painter reads:
+
+```python
+from idd_figures.lib.helpers.pies import pie_wedges
+
+wedges = pie_wedges(df, x="slot", hue="part", angle="share")
+cell((0, 0), paint(pies_panel, wedges, x="slot", hue="part", colors=part_colors))
+```
+
+Without `colors`, the parts take the color cycle in the order they first appear in the
+rows the painter is handed (the helper returns each pie's rows in `hue_order`).
+
+### `beeswarm_panel` is `beeswarm_positions` and `scatter_panel`
+
+`idd_figures.lib.painters.beeswarm` is removed (an ImportError). The dots' positions and
+size are computed by a helper, on the Axes once its limits are set, and the dots are drawn
+by `scatter_panel`. `beeswarm_limits` moved to `idd_figures.lib.helpers.beeswarm`.
+
+```python
+from idd_figures.lib.frames import level_order
+from idd_figures.lib.helpers.beeswarm import BEESWARM_DOTS, beeswarm_limits, beeswarm_positions
+from idd_figures.lib.helpers.ticks import category_ticks
+from idd_figures.lib.layouts.grids import cell, on_axes, paint
+
+cell(
+    (0, 0),
+    paint(
+        scatter_panel,
+        on_axes(beeswarm_positions, df, category="group", value="value"),   # run by the cell
+        hue="kind",
+        colors=kind_colors,
+        **BEESWARM_DOTS,
+    ),
+    xticks=category_ticks(level_order(df["group"])),
+    **beeswarm_limits(df, category="group", value="value"),
+)
+
+# on an Axes the caller made
+ax.set(**beeswarm_limits(df, category="group", value="value"))
+placed = beeswarm_positions(ax, df, category="group", value="value")
+scatter_panel(ax, placed, hue="kind", colors=kind_colors, **BEESWARM_DOTS)
+ax.set_xticks(**category_ticks(level_order(df["group"])))
+```
+
+`beeswarm_positions` takes the painter's `category_order`, `orient`, `one_sided`,
+`gap_fraction`, `margin`, `marker` and engine options, and raises the ValueError the
+painter raised when a limit is still automatic. `hue`, `colors`, `color`, `marker` and
+`alpha` are `scatter_panel`'s. `draw_margin=True` is two calls of `reference_lines` at the
+positions `beeswarm_margins(df, category="group")` returns. A `hue` value that `colors`
+lacks raised in `beeswarm_panel`; `scatter_panel` draws it in `missing_color`, and in
+matplotlib's default color when that is None. `idd_beeswarm` still raises; it makes these
+calls and draws what it drew.
+
+### `scatter_panel` takes its sizes and positions as columns
+
+Removed (a TypeError): `jitter=`, `seed=`, and `size=(column, function)`. Both are computed
+before the painter is called:
+
+```python
+from idd_figures.lib.helpers.scatter import jitter
+from idd_figures.lib.style import size_by_logpop
+
+sized = df.assign(dot=size_by_logpop(df["population"]))    # was size=("population", size_by_logpop)
+moved = jitter(sized, {"slot": 0.2}, seed=0)               # was jitter=0.2 with x="slot"
+scatter_panel(ax, moved, x="slot", y="value", size="dot")
+```
+
+`jitter=(0.2, 0.1)` is `{"slot": 0.2, "value": 0.1}`; with the same seed the draw is the
+one the painter made. `plot_scatter` passes its options on, so the same applies to it.
+
+### `basemap_painter` sets no extent and no background
+
+Removed: `basemap_painter(extent=)` (a TypeError). `basemap_painter` and `map_cell_painter`
+no longer call `set_extent` or set the Axes' face color for `ocean="fill"`; the GeoAxes
+has its extent when they are called. `map_cell`, `map_panel` and `map_facet` have their
+cell set both and draw what they drew. A caller that paints a map painter on a cell or an
+Axes of its own:
+
+```python
+from idd_figures.lib.layouts.maps import map_axes_calls
+
+cell(
+    (0, 0),
+    paint(map_cell_painter, None, extent=extent, gdf=gdf, value_col="value", ocean="fill"),
+    projection=ccrs.PlateCarree(),
+    axes=map_axes_calls(extent, ocean="fill"),
+)
+
+ax.set_extent(extent, crs=ccrs.PlateCarree())        # on a GeoAxes the caller made
+basemap_painter(ax, ocean=True)
+```
+
+Since 2026-12-10 `map_axes_calls` sets the aspect as well and the map painters leave it
+as set (see that day's entry on the map painters).
+
+### `composition_panel` and `composition_arrows_panel` name no corners
+
+Removed: `labels=` (a TypeError). The names of the three corners are the cell's:
+
+```python
+import mpltern  # registers the "ternary" projection
+
+from idd_figures.lib.layouts.composition import corner_labels
+
+cell(
+    (0, 0),
+    paint(composition_panel, df, components=components, color_col="value"),
+    projection="ternary",
+    axes=corner_labels("Health", "Education", "Income"),     # top, left, right
+)
+```
+
+A `composition_panel` call that passed no `labels` had the corners named after the columns
+and now has them unnamed. `plot_composition` takes `labels=` and names them after the
+columns by default, as before.
+
+### `bin_legend_panel` leaves its Axes as it finds it
+
+The painter no longer turns the Axes' frame and ticks off or sets its limits. A cell whose
+content is `paint(bin_legend_panel, ...)` shows a frame and ticks until the cell is told to
+drop them (the code is in the form of 2026-12-10, when the swatches became rows: see that
+day's entry):
+
+```python
+cell((1, 0), paint(bin_legend_panel, bin_swatches(colors, labels)),
+     axes=[axes_call("axis", "off")])
+cell((1, 0), bin_legend_cell(colors=colors, labels=labels))      # the same, in one call
+```
+
+`bin_legend_cell` is in `idd_figures.lib.layouts.grids`. On an Axes the caller made:
+`ax.axis("off")` before the painter.
 
 ## 2026-12-08
 
@@ -31,25 +459,11 @@ Removed from the painter: `value_lim`, `value_stretch`, `edge_pad` (a TypeError)
 whose x or y limits are still automatic raises a ValueError: the dots are sized in pixels
 against the limits, so both are set before the painter is called.
 
-```python
-from idd_figures.lib.painters.beeswarm import beeswarm_limits, beeswarm_panel
-
-ax.set(**beeswarm_limits(df, category="group", value="value"))   # the limits it used to set
-beeswarm_panel(ax, df, category="group", value="value")
-```
-
 `beeswarm_limits` takes `value_lim`, `value_stretch` (0.2) and `edge_pad` (0.5) with the
 defaults the painter had, and `category_order`, `orient`, `one_sided` and `margin`, which
-are given the same values as in the painter call. Any other limits work: `ax.set(xlim=...,
-ylim=...)`. In a grid, the cell's content is a function that does both steps:
-
-```python
-def swarm(ax, df, **options):
-    ax.set(**beeswarm_limits(df, category=options["category"], value=options["value"]))
-    return beeswarm_panel(ax, df, **options)
-
-cell((0, 0), paint(swarm, df, category="group", value="value"))
-```
+are given the same values as in the positions call. Any other limits work. The painter
+itself was removed on 2026-12-09: that entry (above) shows the whole call, with the limits
+as the cell's values (`**beeswarm_limits(...)`) or `ax.set(**beeswarm_limits(...))`.
 
 ### `scatter_panel` draws the dots only (d104bd8)
 
@@ -66,8 +480,9 @@ reference_lines(ax, h=[0.5])
 reference_lines(ax, v=[0.5], alpha=0.5)   # the old painter drew its vertical lines at half opacity
 ```
 
-In a grid: `layers=[(shaded_region, {...}), (scatter_panel, {...}), (reference_lines,
-{...})]`. `plot_scatter` keeps `shade=` and `ref_lines=`.
+In a grid the three are the cell's list: `cell(at, [paint(shaded_region, None, ...),
+paint(scatter_panel, df, ...), paint(reference_lines, None, ...)])`. `plot_scatter` keeps
+`shade=` and `ref_lines=`.
 
 ### `composition_panel` draws the three columns as given and sets no grid (6ae2da3)
 
@@ -94,38 +509,59 @@ from idd_figures.lib.painters.annotations import reference_lines
 
 multiplier, suffix = shared_scale(df[["mid", "lo", "hi"]])      # was value_scale="auto"
 in_units = df.assign(**{c: df[c] * multiplier for c in ("mid", "lo", "hi")})
-lines_panel(ax, in_units, x="year_id", value="mid", lo="lo", hi="hi", ylabel="Deaths" + suffix)
+lines_panel(ax, in_units, x="year_id", value="mid", lo="lo", hi="hi")
 reference_lines(ax, v=2023, color="grey", linestyle=":", linewidth=0.8, zorder=2)  # was anchor=2023
+ax.set_ylabel("Deaths" + suffix)
 ax.margins(x=0.01)                                              # was the default x_margin
 ```
 
 `resolve_scale(setting, values)` still turns a `value_scale` setting (`"auto"`, a number, a
-`(multiplier, suffix)` pair) into the pair. In a grid the line is a layer
-(`layers=[(lines_panel, {...}), (reference_lines, {"v": 2023, ...})]`) and the margin is
-set on each Axes after the grid is built. `plot_lines` takes `x_margin` (default 0.01).
+`(multiplier, suffix)` pair) into the pair. In a grid the line is a second painter call in
+the cell's list (`paint(reference_lines, None, v=2023, ...)`) and the margin and the label
+are the cell's values (`ylabel="Deaths" + suffix, axes=[axes_call("margins", x=0.01)]`).
+`plot_lines` takes `x_margin` (default 0.01).
 
 ### `range_bars_panel` has no relative form and sets no limit, scale or tick style (650e667)
 
 Removed: `relative=` (a TypeError). The painter no longer divides by the group's mean, sets
 a log2 y scale with limits 0.25 to 4 and a line at 1, starts the absolute y-axis at 0, trims
 the x-axis, or turns the group names upright at 8 points. It draws the values it is given
-and names its group ticks. `exemplar_range_bars_two_panel` (`lib/examples.py`) does each of
-these as a caller and draws the picture the painter drew:
+(and, since 2026-12-09, does not name its group ticks: see above).
+`exemplar_range_bars_two_panel` (`lib/examples.py`) does each of these as a caller, with
+the cell's values, and draws the picture the painter drew (the code is in the form of
+2026-12-10, when the positions became two helpers': see that day's entry):
 
 ```python
 statistics = ["lo", "hi", "med", "mean"]
 over_mean = stats_df.assign(**{s: stats_df[s] / stats_df["mean"] for s in statistics})
-relative = [
-    (range_bars_panel, {**options, "ylabel": "relative to group mean"}),
-    (reference_lines, {"h": 1, "color": "k", "zorder": 2}),
-]
-cell((1, 0), paint(layers_panel, over_mean, layers=relative), name="rel",
-     yscale={"value": "log", "base": 2})
-# after the grid is built
-below.set_ylim(0.25, 4)
-absolute.set_ylim(0, None)
-absolute.set_xlim(-0.7, n_groups - 0.3)
-plt.setp(ax.get_xticklabels(), rotation=90, fontsize=8)
+names = category_ticks(group_names, rotation=90, fontsize=8)      # in the order drawn
+place = {"group_col": group_col, "years": years, "group_order": group_order}
+cell(
+    (0, 0),
+    paint(
+        range_bars_panel,
+        range_bar_positions(stats_df, **place),
+        values_df=range_dot_positions(values_df, **place),
+        **options,
+    ),
+    name="abs",
+    xlim=(-0.7, n_groups - 0.3),
+    ylim={"bottom": 0},
+    xticks=names,
+)
+cell(
+    (1, 0),
+    [
+        paint(range_bars_panel, range_bar_positions(over_mean, **place), **options),
+        paint(reference_lines, None, h=1, color="k", zorder=2),
+    ],
+    name="rel",
+    sharex="abs",
+    yscale={"value": "log", "base": 2},
+    ylim=(0.25, 4),
+    ylabel="relative to group mean",
+    xticks=names,
+)
 ```
 
 One edge differs: a group whose mean is exactly 0 was drawn undivided by the old painter;
@@ -134,18 +570,20 @@ the division now gives no finite value and nothing is drawn for it.
 ### `range_bars_panel` ranks nothing (2161147)
 
 The painter sorted its groups by the median of the second year. The groups now run where
-they first appear in the rows of `stats_df`, or in `group_order` (a listed group with no
-rows is an error). For the old picture:
+they first appear in the rows of `stats_df`, or in `group_order`. For the old picture
+(since 2026-12-10 the order is given to the helper that places the bars):
 
 ```python
 ranked = stats_df[stats_df["year_id"] == end_year].sort_values("med")[group_col]
-range_bars_panel(ax, stats_df, group_col=group_col, years=years, group_order=ranked.tolist())
+bars = range_bar_positions(stats_df, group_col=group_col, years=years, group_order=ranked.tolist())
+range_bars_panel(ax, bars, years=years)
 ```
 
 ### One default order: the rows' (aec5a1a)
 
 A painter or layout given no order takes its series, groups, categories and facets where
-they first appear in the rows. `hue_order` (lines, bars, areas, pies, scatter),
+they first appear in the rows. `hue_order` (lines, bars, areas, pies, scatter; for the
+stacks of bars and areas since 2026-12-10 an argument of `bar_positions` and `stack_bands`),
 `row_order` / `col_order` (`facet_grid`) and the paths of `trajectory_panel` and
 `trajectory_explorer` used to fall back to the sorted values. For a call that passed no
 order this can change the legend order, the stacking order of bars and areas, the wedge
@@ -153,5 +591,6 @@ order of pies, which mark is drawn over which, where each facet sits, and the co
 matplotlib's cycle assigns. To keep a figure as it was, sort the frame or pass the order
 (`hue_order=sorted(df[hue].unique())`).
 
-`trajectory_panel` and `trajectory_explorer` take `group_order`. `beeswarm_panel(order=)`
-is `category_order=`.
+`trajectory_panel` and `trajectory_explorer` take `group_order`. The beeswarm's `order=`
+is `category_order=` (since 2026-12-09 an argument of `beeswarm_limits`,
+`beeswarm_positions` and `beeswarm_margins`).

@@ -1,21 +1,33 @@
 """Bar painters: bars from a base (``bars_panel``) and paired range bars.
 
-``bars_panel`` draws one bar per row of a tidy frame: a category on one axis, a
-value on the other, an optional ``hue`` whose bars are stacked or set side by
-side within each category's slot. A waterfall is the same painter with a
-``base`` column (each bar starts where the one before ended), so it has no
-painter of its own.
+``bars_panel`` draws one bar per row: at the row's position on the category
+axis, from its start over its value, as wide as its width. Stacked bars, bars
+side by side and a waterfall are the same marks at other positions and starts,
+so they have no painter of their own.
 
 ``range_bars_panel`` draws within-group range bars comparing two snapshots
-(dispersion). Each group gets a start-year and end-year bar: line = min->max,
-short tick = mean, diamond = median, optional faint jittered dots = the
-detailed units. The groups run in the order given; the painter computes
-nothing and sets no limit, scale or tick style. Indicator-generic: column
-names and the colour-by key are parameters. Its data contract:
-``stats_df`` is long with columns ``[group_col, pair_col, "lo", "hi", "med",
-"mean"]`` (``pair_col`` is ``"year_id"`` unless given) and (optionally) the
-``name_col`` and ``color_by`` columns. ``values_df`` (optional) holds the
-detailed unit values with a ``value_col`` for the jittered dots.
+(dispersion). Each group has a start-year and an end-year bar: line = min->max,
+short tick = mean, diamond = median, optional faint dots = the detailed units.
+Indicator-generic: column names and the colour-by key are parameters.
+
+Math before they can draw: where each bar goes. For ``bars_panel`` the slot of
+each category, the stack's running sums or the side-by-side places within a
+slot, and an interval's two ends on the value axis:
+:func:`idd_figures.lib.helpers.bars.bar_positions`. For ``range_bars_panel``
+each bar's place beside its group's position, and for the unit dots that place
+plus seeded noise: :func:`idd_figures.lib.helpers.bars.range_bar_positions` and
+:func:`idd_figures.lib.helpers.bars.range_dot_positions`. The statistics of a
+range bar (lo, hi, med, mean) are the caller's. All three helpers are
+recommended in the caller.
+
+Data contract: for ``bars_panel`` one row per bar with its position, start,
+value and width (optionally its series and the two ends of an interval); for
+``range_bars_panel`` one row per group and pair value with ``lo``, ``hi``,
+``med``, ``mean`` and the bar's position, and optionally a second frame of unit
+values with each dot's position. Axes precondition: none. Both painters set
+nothing on the Axes: the names at the positions are the cell's ``xticks`` /
+``yticks`` (:func:`idd_figures.lib.helpers.ticks.category_ticks`), as are the
+axis labels, the limits and the scale.
 """
 
 from __future__ import annotations
@@ -29,34 +41,12 @@ from idd_figures.lib.style import per_series
 
 __all__ = ["bars_panel", "plot_range_bars", "range_bars_panel"]
 
-_ARRANGEMENTS = ("stacked", "grouped")
-
-
-def _slot_values(rows, *, x, column, slots, key):
-    """``rows[column]`` laid out over ``slots``: NaN where a slot has no row."""
-    repeated = rows.loc[rows[x].duplicated(), x]
-    if len(repeated):
-        which = "" if key is None else f" of {key!r}"
-        msg = (
-            f"more than one row{which} for {sorted(map(str, repeated.unique()))}; "
-            "bars_panel draws one bar per x and hue value"
-        )
-        raise ValueError(msg)
-    return rows.set_index(x)[column].reindex(slots).to_numpy(dtype="float64")
-
 
 def _hue_series(df, hue, hue_order):
     """``[(key, rows)]`` of the series in drawing order (one keyless series without ``hue``)."""
     if hue is None:
         return [(None, df)]
     return [(key, df[df[hue] == key]) for key in level_order(df[hue], hue_order)]
-
-
-def _interval_ends(rows, *, x, slots, lo, hi, start, positions):
-    """Each bar's interval as absolute ends at the bar's position; bars without one dropped."""
-    ends = rows.set_index(x)[[lo, hi]].reindex(slots).astype("float64")
-    ends = ends.set_axis(["lo", "hi"], axis=1).add(start, axis=0)
-    return ends.assign(at=positions).dropna()
 
 
 def _unstick_floating(bars, starts, *, horizontal):
@@ -72,33 +62,20 @@ def _unstick_floating(bars, starts, *, horizontal):
             sticky.clear()  # type: ignore[union-attr]  # a list at run time
 
 
-def _category_ticks(ax, names, *, horizontal):
-    """Name the category axis' slots 0, 1, 2, ...: the painter assigns them, so it names them."""
-    text = [str(name) for name in names]
-    if horizontal:
-        ax.set_yticks(range(len(text)), text)
-    else:
-        ax.set_xticks(range(len(text)), text)
-
-
 def bars_panel(
     ax,
     df,
     *,
-    x,
     value,
+    position="position",
+    start="start",
+    width="width",
     hue=None,
-    x_order=None,
     hue_order=None,
     colors=None,
     labels=None,
-    arrangement="stacked",
     horizontal=False,
-    width=0.8,
-    offset=0.0,
-    base=None,
-    lo=None,
-    hi=None,
+    interval=None,
     err_style=None,
     edgecolor=None,
     linewidth=None,
@@ -106,101 +83,69 @@ def bars_panel(
     zorder=None,
     value_fmt=None,
     value_style=None,
-    xlabel=None,
-    ylabel=None,
 ):
     """Draw one bar per row of ``df`` onto ``ax`` and return ``ax``.
 
-    ``df`` is tidy: ``x`` names the bar's category, ``value`` its length and
-    ``hue`` (optional) its series. Each category has a slot at 0, 1, 2, ... in
-    ``x_order`` (the order of first appearance when None; a category not listed
-    is not drawn), named on the category axis (the tick labels' rotation and
-    font are the caller's, set on the Axes). The series are drawn in
-    ``hue_order`` (their first appearance in the rows when None;
-    a value not listed is not drawn), as in :func:`lines.lines_panel`;
-    ``colors`` and ``labels`` are one value or a dict keyed by hue value. A
-    category and hue pair has at most one row.
+    ``df`` has one row per bar, as
+    :func:`idd_figures.lib.helpers.bars.bar_positions` returns them: the bar is
+    centred at its ``position`` on the category axis, begins at its ``start`` on
+    the value axis (``start=None``: at zero), runs over its ``value`` and is
+    ``width`` thick (a column, or one number for every bar). ``horizontal`` runs
+    the bars along x with the positions on y (``axes_call("invert_yaxis")`` is
+    the cell's). The painter names no tick: the names at the positions are the
+    cell's ``xticks=category_ticks(categories)`` (``yticks=`` when
+    ``horizontal``).
 
-    ``arrangement="stacked"`` piles a slot's bars: positive values stack up from
-    the base and negative values stack down, in the series' order.
-    ``"grouped"`` sets them side by side. Either way the slot's bars fill
-    ``width`` of the slot and are shifted by ``offset``, so two calls with
-    half the width and opposite offsets put two stacks in each slot.
-    ``horizontal`` runs the bars along x with the categories down y (first
-    category at the bottom; ``ax.invert_yaxis()`` is the caller's).
+    ``hue`` names the bar's series. The series are drawn in ``hue_order`` (their
+    first appearance in the rows when None; a value not listed is not drawn), as
+    in :func:`lines.lines_panel`; ``colors`` and ``labels`` are one value or a
+    dict keyed by hue value.
 
-    ``base`` names a column holding where each bar starts (zero when None). A
-    waterfall is ``base`` = the running sum of the values before each row, with
-    ``hue`` = the sign: three lines of the caller's, no painter of its own.
-
-    ``lo`` and ``hi`` name the two ENDS of an interval in the value's own units
-    (measured, like the value, from where the bar starts), drawn at the bar's
-    end with :func:`annotations.interval_bars`; ``err_style`` is that function's
-    keyword arguments (``capsize`` among them). ``value_fmt`` writes each bar's
-    value at its end with ``Axes.bar_label`` (a ``%`` or ``{}`` format);
-    ``value_style`` is ``bar_label``'s keyword arguments over font size 7 and a
-    1-point padding. A missing value draws no bar.
+    ``interval`` is a ``(lo, hi)`` pair of columns holding the two ENDS of an
+    interval on the value axis (``("interval_lo", "interval_hi")`` from
+    ``bar_positions``), drawn at the bar's position with
+    :func:`annotations.interval_bars`; ``err_style`` is that function's keyword
+    arguments (``capsize`` among them). ``value_fmt`` writes each bar's value at
+    its end with ``Axes.bar_label`` (a ``%`` or ``{}`` format); ``value_style``
+    is ``bar_label``'s keyword arguments over font size 7 and a 1-point padding.
+    A row with a missing value or start draws no bar.
 
     A line at zero, a legend and an axis scale are separate calls on the same
     Axes (:func:`annotations.reference_lines`, :func:`annotations.axes_legend`).
     """
-    if arrangement not in _ARRANGEMENTS:
-        msg = f"arrangement must be one of {_ARRANGEMENTS}, got {arrangement!r}"
-        raise ValueError(msg)
-    slots = list(dict.fromkeys(df[x])) if x_order is None else list(x_order)
-    series = _hue_series(df, hue, hue_order)
     labels = labels if labels is not None else {}
-    grouped = arrangement == "grouped"
-    each = width / len(series) if grouped and series else width
-    centres = np.arange(len(slots), dtype="float64") + offset
-    up, down = np.zeros(len(slots)), np.zeros(len(slots))
     level = {} if zorder is None else {"zorder": zorder}
     intervals = {"color": "0.2", "linewidth": 0.7}
     if zorder is not None:
         intervals["zorder"] = zorder + 0.5
     intervals.update(err_style or {})
     draw, start_name = (ax.barh, "left") if horizontal else (ax.bar, "bottom")
-    for k, (key, rows) in enumerate(series):
-        rows = rows[rows[x].isin(slots)]  # noqa: PLW2901 -- the series' rows, narrowed
-        lay = {"x": x, "slots": slots, "key": key}
-        values = _slot_values(rows, column=value, **lay)
-        start = np.zeros(len(slots)) if base is None else _slot_values(rows, column=base, **lay)
-        if grouped:
-            positions = centres + (k - (len(series) - 1) / 2) * each
-        else:
-            positions = centres
-            start = start + np.where(values >= 0, up, down)
-            up = up + np.clip(np.nan_to_num(values), 0, None)
-            down = down + np.clip(np.nan_to_num(values), None, 0)
-        keep = np.isfinite(values) & np.isfinite(start)
+    for key, rows in _hue_series(df, hue, hue_order):
+        values = rows[value].to_numpy(dtype="float64")
+        begins = np.zeros(len(rows)) if start is None else rows[start].to_numpy(dtype="float64")
+        keep = np.isfinite(values) & np.isfinite(begins)
+        thick = rows[width].to_numpy(dtype="float64")[keep] if isinstance(width, str) else width
         bars = draw(
-            positions[keep],
+            rows[position].to_numpy(dtype="float64")[keep],
             values[keep],
-            each,
+            thick,
             color=per_series(colors, key),
             edgecolor=edgecolor,
             linewidth=linewidth,
             alpha=alpha,
             label=labels.get(key, key) if isinstance(labels, dict) else labels,
-            **{start_name: start[keep]},
+            **{start_name: begins[keep]},
             **level,
         )
-        _unstick_floating(bars, start[keep], horizontal=horizontal)
-        if lo is not None and hi is not None:
-            ends = _interval_ends(
-                rows, x=x, slots=slots, lo=lo, hi=hi, start=start, positions=positions
-            )
-            span = {"xerr": ("lo", "hi")} if horizontal else {"yerr": ("lo", "hi")}
-            interval_bars(ax, ends, x="at", y="at", **span, **intervals)
+        _unstick_floating(bars, begins[keep], horizontal=horizontal)
+        if interval is not None:
+            ends = rows.dropna(subset=list(interval))
+            span = {"xerr": tuple(interval)} if horizontal else {"yerr": tuple(interval)}
+            interval_bars(ax, ends, x=position, y=position, **span, **intervals)
         if value_fmt is not None:
             ax.bar_label(
                 bars, fmt=value_fmt, **{"fontsize": 7, "padding": 1, **(value_style or {})}
             )
-    _category_ticks(ax, slots, horizontal=horizontal)
-    if xlabel is not None:
-        ax.set_xlabel(xlabel)
-    if ylabel is not None:
-        ax.set_ylabel(ylabel)
     return ax
 
 
@@ -224,27 +169,14 @@ def _draw_bar(
     ax.scatter(xpos, med, marker="D", s=med_s, color=med_color, zorder=4)
 
 
-def _draw_dots(ax, xpos, values, color, *, rng, bw=0.38, s=3, alpha=0.15):
-    v = np.asarray(values, dtype="float64")
-    jitter = (rng.random(len(v)) - 0.5) * bw * 0.7
-    ax.scatter(
-        np.full(len(v), xpos) + jitter,
-        v,
-        s=s,
-        color=color,
-        alpha=alpha,
-        edgecolors="none",
-        zorder=1,
-    )
-
-
 def range_bars_panel(
     ax,
     stats_df,
     *,
-    group_col,
     years,
-    group_order=None,
+    position="position",
+    pair_col="year_id",
+    group_col=None,
     color_by=None,
     colors=None,
     values_df=None,
@@ -253,115 +185,150 @@ def range_bars_panel(
     med_dark="#222222",
     med_light="#C8C8C8",
     bar_width=0.38,
-    seed=0,
-    pair_col="year_id",
-    name_col="group_name",
-    pair_offset=None,
     bar_lw=7,
     mean_lw=2.0,
     med_s=28,
     dot_s=3,
     dot_alpha=0.15,
-    ylabel=None,
 ):
     """Draw a pair of range bars per group onto ``ax`` and return ``ax``.
 
-    ``stats_df`` is long: one row per group and ``pair_col`` value with ``lo``,
-    ``hi``, ``med`` and ``mean``. The groups run left to right in ``group_order``
-    (their first appearance in the rows when None; a group not listed is not
-    drawn). The painter ranks nothing: a caller who wants the groups by their
-    median, or by region and then by size within a region, sorts ``stats_df``
-    that way or passes the order. ``color_by`` names a column that is constant
-    within a group; ``colors`` maps its values to the colour of the group's
-    second bar, so the groups of one region share a colour.
+    ``stats_df`` has one row per bar, as
+    :func:`idd_figures.lib.helpers.bars.range_bar_positions` returns them: the
+    bar's ``position`` on the x-axis, its ``lo``, ``hi``, ``med`` and ``mean``,
+    and in ``pair_col`` which of the two ``years`` it is (``(start, end)``; the
+    column that tells a group's two bars apart, years by default, any two-level
+    column otherwise). The bar of the first is grey; the bar of the second takes
+    ``colors[row's color_by value]`` (``color_by`` names a column, so the groups
+    of one region share a colour). A row of another pair value is not drawn.
 
-    ``years`` is the ``(start, end)`` pair of values of ``pair_col`` (the column
-    that tells a group's two bars apart; years by default, any two-level column
-    otherwise).
+    ``values_df`` (optional) holds the detailed units, one row per dot, as
+    :func:`idd_figures.lib.helpers.bars.range_dot_positions` returns them: the
+    dot's ``position`` and its value in ``value_col``. A dot takes the colour of
+    its bar, which it is matched to by ``group_col`` and ``pair_col``
+    (``group_col`` is needed only for that).
 
-    ``bar_width`` is the width of the mean tick and of the dots' jitter;
-    ``pair_offset`` is each bar's distance from its group's tick (None:
-    ``bar_width / 2 + 0.02``). ``bar_lw`` and ``mean_lw`` are the line widths of
-    the range and of the mean tick in points, ``med_s`` the median diamond's
-    size, ``dot_s`` / ``dot_alpha`` the unit dots' size and opacity. The groups
-    sit at 0, 1, 2, ... and their ticks are named by the ``name_col`` values
-    (the group ids when the frame lacks that column). ``ylabel`` labels the
-    y-axis (None: no label).
+    ``bar_width`` is the width of the mean tick. ``bar_lw`` and ``mean_lw`` are
+    the line widths of the range and of the mean tick in points, ``med_s`` the
+    median diamond's size, ``dot_s`` / ``dot_alpha`` the unit dots' size and
+    opacity.
 
-    The painter draws the values as given and sets no limit, scale or tick
-    style. A caller who wants the bars relative to the group's mean divides
-    ``lo``, ``hi``, ``med``, ``mean`` and the unit values by it, declares the
-    log scale on the cell (``yscale={"value": "log", "base": 2}``) and adds the
-    line at 1 with ``reference_lines``; a caller who wants the y-axis from 0, the
-    names turned upright or the x-axis trimmed to the groups sets that on the
-    Axes (``exemplar_range_bars_two_panel`` does all of it).
+    The painter draws the values and positions as given and sets nothing on the
+    Axes. A caller who wants the bars relative to the group's mean divides
+    ``lo``, ``hi``, ``med``, ``mean`` and the unit values by it, declares the log
+    scale on the cell (``yscale={"value": "log", "base": 2}``) and adds the line
+    at 1 with ``reference_lines``; a caller who wants the y-axis from 0, the
+    names turned upright or the x-axis trimmed to the groups gives that to the
+    cell (``exemplar_range_bars_two_panel`` does all of it).
     """
     colors = colors or {}
-    y0, y1 = years
-    wide = stats_df.pivot(index=group_col, columns=pair_col, values=["lo", "hi", "med", "mean"])
-    wide.columns = [f"{stat}_{yr}" for stat, yr in wide.columns]
-    meta_cols = [c for c in (name_col, color_by) if c and c in stats_df.columns]
-    if meta_cols:
-        meta = stats_df.drop_duplicates(group_col).set_index(group_col)[meta_cols]
-        wide = wide.join(meta)
-    order = level_order(stats_df[group_col], group_order)
-    unknown = [group for group in order if group not in wide.index]
-    if unknown:
-        msg = f"group_order names groups that stats_df has no rows for: {unknown}"
-        raise ValueError(msg)
-    wide = wide.reindex(order)
-
-    x = np.arange(len(wide))
-    off = bar_width / 2 + 0.02 if pair_offset is None else pair_offset
-    rng = np.random.default_rng(seed)
-    dot_lookup = {}
+    first, second = years
+    dots = {}
     if values_df is not None:
-        dot_lookup = {
-            k: g[value_col].to_numpy() for k, g in values_df.groupby([group_col, pair_col])
-        }
-
-    for i, (gid, row) in enumerate(wide.iterrows()):
-        color = colors.get(row[color_by], grey) if color_by else "C0"
-        # (pair value, x position, bar colour, median colour) of the group's two bars
-        pair = ((y0, x[i] - off, grey, med_light), (y1, x[i] + off, color, med_dark))
-        if values_df is not None:
-            for year, xpos, edge, _ in pair:
-                _draw_dots(
-                    ax,
-                    xpos,
-                    dot_lookup.get((gid, year), []),
-                    edge,
-                    rng=rng,
-                    bw=bar_width,
-                    s=dot_s,
-                    alpha=dot_alpha,
-                )
-        for year, xpos, edge, med_color in pair:
-            _draw_bar(
-                ax,
-                xpos,
-                row[f"lo_{year}"],
-                row[f"hi_{year}"],
-                row[f"med_{year}"],
-                row[f"mean_{year}"],
-                edgecolor=edge,
-                med_color=med_color,
-                lw=bar_lw,
-                bw=bar_width,
-                mean_lw=mean_lw,
-                med_s=med_s,
+        if group_col is None:
+            msg = "range_bars_panel: values_df needs group_col, which matches a dot to its bar"
+            raise ValueError(msg)
+        dots = dict(tuple(values_df.groupby([group_col, pair_col], sort=False)))
+    pairs = stats_df[pair_col].to_numpy()
+    absent = [None] * len(stats_df)
+    groups = stats_df[group_col].tolist() if dots else absent
+    tones = stats_df[color_by].tolist() if color_by else absent
+    drawn = stats_df[[position, "lo", "hi", "med", "mean"]].to_numpy(dtype="float64")
+    for k, (at, lo, hi, med, mean) in enumerate(drawn):
+        if pairs[k] == first:
+            edge, med_color = grey, med_light
+        elif pairs[k] == second:
+            edge = colors.get(tones[k], grey) if color_by else "C0"
+            med_color = med_dark
+        else:
+            continue
+        units = dots.get((groups[k], pairs[k])) if dots else None
+        if units is not None:
+            ax.scatter(
+                units[position],
+                units[value_col],
+                s=dot_s,
+                color=edge,
+                alpha=dot_alpha,
+                edgecolors="none",
+                zorder=1,
             )
-
-    _category_ticks(
-        ax, wide[name_col] if name_col in wide.columns else wide.index, horizontal=False
-    )
-    if ylabel is not None:
-        ax.set_ylabel(ylabel)
+        _draw_bar(
+            ax,
+            at,
+            lo,
+            hi,
+            med,
+            mean,
+            edgecolor=edge,
+            med_color=med_color,
+            lw=bar_lw,
+            bw=bar_width,
+            mean_lw=mean_lw,
+            med_s=med_s,
+        )
     return ax
 
 
-def plot_range_bars(stats_df, *, ax=None, figsize=(10, 6), **opts):
-    """Standalone one-painter layout for range bars; returns the Axes."""
+def plot_range_bars(
+    stats_df,
+    *,
+    group_col,
+    years,
+    ax=None,
+    figsize=(10, 6),
+    name_col="group_name",
+    ylabel=None,
+    group_order=None,
+    pair_col="year_id",
+    bar_width=0.38,
+    pair_offset=None,
+    values_df=None,
+    seed=0,
+    **opts,
+):
+    """A range-bar figure of one panel; returns the Axes.
+
+    As the figure function (a caller) it does what the painter does not: it
+    places the bars (:func:`idd_figures.lib.helpers.bars.range_bar_positions`;
+    the groups in ``group_order``, their first appearance in ``stats_df`` when
+    None) and the unit dots of ``values_df``
+    (:func:`idd_figures.lib.helpers.bars.range_dot_positions`, with ``seed``),
+    makes the Axes (unless ``ax`` is given), calls ``range_bars_panel`` with
+    ``opts``, names the groups' ticks by their ``name_col`` values (the group
+    ids when the frame lacks that column) and labels the y-axis with ``ylabel``.
+    """
+    from idd_figures.lib.helpers.bars import range_bar_positions, range_dot_positions
+    from idd_figures.lib.helpers.ticks import category_ticks
+
+    order = level_order(stats_df[group_col], group_order)
+    place = {
+        "group_col": group_col,
+        "years": years,
+        "pair_col": pair_col,
+        "group_order": order,
+        "bar_width": bar_width,
+        "pair_offset": pair_offset,
+    }
+    dots = None if values_df is None else range_dot_positions(values_df, seed=seed, **place)
     if ax is None:
         _, ax = plt.subplots(figsize=figsize)
-    return range_bars_panel(ax, stats_df, **opts)
+    range_bars_panel(
+        ax,
+        range_bar_positions(stats_df, **place),
+        years=years,
+        pair_col=pair_col,
+        group_col=group_col,
+        values_df=dots,
+        bar_width=bar_width,
+        **opts,
+    )
+    if name_col in stats_df.columns:
+        named = stats_df.drop_duplicates(group_col).set_index(group_col)[name_col]
+        names = [named[group] for group in order]
+    else:
+        names = order
+    ax.set_xticks(**category_ticks(names))
+    if ylabel is not None:
+        ax.set_ylabel(ylabel)
+    return ax

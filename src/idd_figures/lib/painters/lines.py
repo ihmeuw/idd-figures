@@ -3,10 +3,18 @@
 Draws one or more lines over an ordered x, with an optional [lo, hi] band.
 Reusable for any "series of <something> over an ordered axis" figure. Domain
 enters only through column names, colours, and labels — all parameters. Never
-makes a Figure, never saves; sets only its own axis labels. The values are
-drawn as given and the painter sets no margin: a unit multiplier
-(``numbers.shared_scale``) is applied to the columns by the caller, a vertical
-reference line is ``reference_lines``, and the x margin is ``ax.margins``.
+makes a Figure, never saves, and sets nothing on the Axes: the axis labels, the
+limits and the x margin are the cell's (``xlabel=``, ``ylabel=``,
+``axes=[axes_call("margins", x=0.01)]``). The values are drawn as given: a unit
+multiplier (``numbers.shared_scale``) is applied to the columns by the caller,
+and a vertical reference line is ``reference_lines``.
+
+Math before it can draw: the order of a line's points, when the rows are not
+already in it: :func:`idd_figures.lib.helpers.order.sort_within` (recommended in
+the caller). Data contract: tidy rows, one per point of a line, the points of a
+line in the order they are joined, with the position in ``x``, the height in
+``value``, optionally the two ends of a band and a column that says which line a
+row belongs to. Axes precondition: none.
 
 Per-mark appearance (colour, width, style, transparency, markers, band colour) is
 a *painter* concern and lives here; fonts, ticks, rounding, titles, and placement
@@ -105,8 +113,6 @@ def lines_panel(
     hue_order=None,
     colors=None,
     labels=None,
-    ylabel=None,
-    xlabel=None,
     show_ci=True,
     lw=1.7,
     linestyle=None,
@@ -115,7 +121,6 @@ def lines_panel(
     markersize=None,
     band_color=None,
     band_alpha=0.22,
-    sort=True,
     drawstyle=None,
     zorder=None,
     color_col=None,
@@ -137,7 +142,11 @@ def lines_panel(
     ``drawstyle`` is matplotlib's (``"steps-post"`` for a step line; the band
     steps with it). A series' band sits one z-order level under its line.
 
-    ``sort=False`` draws each series in the rows' order instead of by ``x``.
+    The points of a series are joined in the rows' order: the painter does not
+    sort. Rows that are not in the order of ``x`` are put in it by the caller
+    (``sort_within(df, x, within=hue)``,
+    :func:`idd_figures.lib.helpers.order.sort_within`); a path that doubles back
+    is drawn as its rows run.
 
     ``color_col`` colours the lines by a value through ``cmap`` and ``norm``
     instead of by series: with ``color_by="series"`` each series is one colour
@@ -166,7 +175,7 @@ def lines_panel(
         series = [(None, df)]
     else:
         series = [(s, df[df[hue] == s]) for s in level_order(df[hue], hue_order)]
-    series = [(s, g.sort_values(x) if sort else g) for s, g in series if len(g)]
+    series = [(s, g) for s, g in series if len(g)]
 
     if color_col is not None:
         _value_coloured_lines(
@@ -220,24 +229,42 @@ def lines_panel(
             label=lab,
             **line_level,
         )
+    return ax
 
+
+def plot_lines(
+    df,
+    *,
+    ax=None,
+    figsize=(8, 5),
+    title=None,
+    xlabel=None,
+    ylabel=None,
+    x_margin=0.01,
+    sort=True,
+    **opts,
+):
+    """A line figure of one panel; returns the Axes. The caller owns IO.
+
+    Makes the Axes (unless ``ax`` is given), calls ``lines_panel`` with ``opts``
+    and, as the figure function (a caller), does what the painter does not: it
+    puts each series' rows in the order of ``x`` (``sort``;
+    :func:`idd_figures.lib.helpers.order.sort_within`, the series keeping the
+    order they first appear in; ``sort=False`` joins the rows as they run), and
+    sets the ``title``, the axis labels (``xlabel``, ``ylabel``) and the x
+    margin (``x_margin``; None leaves the Axes' margin alone).
+    """
+    from idd_figures.lib.helpers.order import sort_within
+
+    if sort:
+        df = sort_within(df, opts.get("x", "x"), within=opts.get("hue"))
+    if ax is None:
+        _, ax = plt.subplots(figsize=figsize)
+    lines_panel(ax, df, **opts)
     if xlabel is not None:
         ax.set_xlabel(xlabel)
     if ylabel is not None:
         ax.set_ylabel(ylabel)
-    return ax
-
-
-def plot_lines(df, *, ax=None, figsize=(8, 5), title=None, x_margin=0.01, **opts):
-    """A line figure of one panel; returns the Axes. The caller owns IO.
-
-    Makes the Axes (unless ``ax`` is given), calls ``lines_panel`` with ``opts``
-    and, as the figure function, sets what the painter does not: the ``title``
-    and the x margin (``x_margin``; None leaves the Axes' margin alone).
-    """
-    if ax is None:
-        _, ax = plt.subplots(figsize=figsize)
-    lines_panel(ax, df, **opts)
     if x_margin is not None:
         ax.margins(x=x_margin)
     if title is not None:

@@ -1,103 +1,66 @@
-"""Discrete bin legend (and colorbar) painter — GENERAL, not map-specific.
+"""Discrete bin legend painter — GENERAL, not map-specific.
 
-A binned colour ramp rendered as its OWN panel: rectangle swatches + labels (the
-default), or a continuous colorbar. Any figure that bins values (maps, heatmaps,
-choropleths) can drop this into a reserved layout cell. No geo dependency.
+A binned colour ramp rendered as its OWN panel: rectangle swatches with their
+labels. Any figure that bins values (maps, heatmaps, choropleths) can drop this
+into a reserved layout cell. No geo dependency. The continuous form of the same
+legend, a colour bar in the swatches' rectangle, is the layout's
+(:func:`idd_figures.lib.layouts.grids.bin_legend_cell` with
+``use_colorbar=True``, or a ``colorbar(mappable, inset=...)`` cell): a colour
+bar needs an Axes of its own, which a painter does not make.
+
+Math before it can draw: the bins' colours and labels
+(:func:`idd_figures.lib.colors.binned_colormap`,
+:func:`idd_figures.lib.bins.map_bin_labels`), and where each swatch and label
+goes inside the Axes (:func:`idd_figures.lib.helpers.legend.bin_swatches`). All
+recommended in the caller. Data contract: one row per bin with its rectangle,
+colour and label. Axes precondition: an Axes of its own with the frame and the
+ticks off (the cell's ``axes=[axes_call("axis", "off")]``, which
+``bin_legend_cell`` attaches). The swatches and labels are placed in fractions
+of the Axes, so no limits are needed and the painter sets none.
 """
 
 from __future__ import annotations
 
-import numpy as np
+import pandas as pd
 from matplotlib.patches import Rectangle
 
 __all__ = ["bin_legend_panel"]
 
 
-def bin_legend_panel(
-    ax,
-    _data=None,
-    *,
-    colors=None,
-    labels=None,
-    mappable=None,
-    use_colorbar=False,
-    orientation="horizontal",
-    edgecolor="black",
-    edge_lw=0.5,
-    fontsize=10,
-    spacing=0.01,
-    margin=0.05,
-    bin_bottom=0.45,
-    bin_top=0.85,
-    label_gap=0.08,
-    cbar_label=None,
-    cbar_label_fontsize=None,
-    ticks=None,
-):
-    """Draw a discrete bin legend (default) or a colorbar onto ``ax``; return ``ax``.
+def bin_legend_panel(ax, df, *, edgecolor="black", edge_lw=0.5, fontsize=10):
+    """Draw the swatches of a discrete bin legend onto ``ax``; return ``ax``.
 
-    Discrete (``use_colorbar=False``): centred rectangle swatches from ``colors`` with
-    ``labels`` beneath — ports the map ``draw_legend_bins`` behaviour, generalised.
-    Colorbar (``use_colorbar=True``): ``fig.colorbar(mappable, cax=ax, ...)``;
-    ``ticks`` pins the tick POSITIONS (data units — e.g. natural-unit ticks on a
-    log norm), and ``labels`` then relabels exactly those positions.
+    ``df`` has one row per bin, as
+    :func:`idd_figures.lib.helpers.legend.bin_swatches` returns them: the
+    swatch's rectangle (``left``, ``bottom``, ``width``, ``height``, in
+    fractions of the Axes), its ``color``, and its ``label`` with the place of
+    the label's top centre (``label_x``, ``label_y``); a row without a label
+    gets no text. ``edgecolor`` and ``edge_lw`` outline the swatches;
+    ``fontsize`` is the labels'.
 
-    ``_data`` is the data argument a grid cell passes and is not used, so
-    ``paint(bin_legend_panel, None, colors=..., labels=...)`` fills a cell.
+    The painter does not turn the Axes' frame and ticks off: the cell does
+    (``axes=[axes_call("axis", "off")]``).
     """
-    ax.axis("off")
-    if use_colorbar:
-        if mappable is None:
-            msg = "use_colorbar=True requires mappable="
-            raise ValueError(msg)
-        # Fill EXACTLY the rectangle the discrete swatches would occupy — margin..1-margin
-        # wide, bin_bottom..bin_top tall — via an inset, so a continuous ramp matches the
-        # binned legend by default (same knobs alter both). The colorbar lives on the inset,
-        # not the axis-off cell, so its numeric ticks render.
-        cax = ax.inset_axes([margin, bin_bottom, 1 - 2 * margin, bin_top - bin_bottom])
-        cbar = ax.figure.colorbar(mappable, cax=cax, orientation=orientation)
-        cbar.outline.set_linewidth(edge_lw)
-        if ticks is not None:
-            cbar.set_ticks(list(ticks))
-        if labels is not None:
-            cbar.set_ticklabels(labels, fontsize=fontsize)
-        else:
-            cbar.ax.tick_params(labelsize=fontsize)  # keep auto numeric ticks, just size them
-        if cbar_label:
-            cbar.set_label(cbar_label, fontsize=cbar_label_fontsize or fontsize)
-        return ax
-
-    if ticks is not None:
-        msg = "ticks= applies to the colorbar mode; discrete legends label bins via labels="
-        raise ValueError(msg)
-    if colors is None:
-        msg = "discrete legend requires colors="
-        raise ValueError(msg)
-    n = len(colors)
-    ax.set_xlim(0, 1)
-    ax.set_ylim(0, 1)
-    width = (1 - 2 * margin - (n - 1) * spacing) / n
-    lefts = margin + np.arange(n) * (width + spacing)
-    lefts = lefts + (0.5 - (lefts + width / 2).mean())  # centre the row of swatches
-    height = bin_top - bin_bottom
-    for i in range(n):
+    for row in df.itertuples(index=False):
         ax.add_patch(
             Rectangle(
-                (lefts[i], bin_bottom),
-                width,
-                height,
-                facecolor=colors[i],
+                (row.left, row.bottom),
+                row.width,
+                row.height,
+                facecolor=row.color,
                 edgecolor=edgecolor,
                 linewidth=edge_lw,
+                transform=ax.transAxes,
             )
         )
-        if labels is not None:
+        if not (row.label is None or (pd.api.types.is_scalar(row.label) and pd.isna(row.label))):
             ax.text(
-                lefts[i] + width / 2,
-                bin_bottom - label_gap,
-                labels[i],
+                row.label_x,
+                row.label_y,
+                row.label,
                 ha="center",
                 va="top",
                 fontsize=fontsize,
+                transform=ax.transAxes,
             )
     return ax
