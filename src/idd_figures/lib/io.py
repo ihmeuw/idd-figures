@@ -73,7 +73,9 @@ def _save_thumbnail(png_path: Path, fraction: float, dpi: float) -> Path:
 
     img = Image.open(png_path)
     w, h = img.size
-    thumb = img.resize((max(int(w * fraction), 1), max(int(h * fraction), 1)), Image.LANCZOS)
+    thumb = img.resize(
+        (max(int(w * fraction), 1), max(int(h * fraction), 1)), Image.Resampling.LANCZOS
+    )
     out = png_path.with_name(png_path.stem + "_thumbnail.png")
     thumb.save(out, dpi=(dpi, dpi))
     return out

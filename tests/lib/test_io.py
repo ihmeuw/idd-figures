@@ -38,6 +38,18 @@ def test_preview_figures_get_suffixed_and_cannot_overwrite_finals(out_dir):
     assert Path(written[0]).name == "f_preview.png"
 
 
+def test_thumbnail_writes_a_downscaled_png_beside_the_png(out_dir):
+    image = pytest.importorskip("PIL.Image")  # the optional "thumbnails" extra
+    fig, ax = plt.subplots(figsize=(4, 3))
+    ax.plot([0, 1], [0, 1])
+    written = save_figure(fig, out_dir / "t", formats=["png"], dpi=100, thumbnail=0.25)
+    plt.close(fig)
+    assert [Path(p).name for p in written] == ["t.png", "t_thumbnail.png"]
+    with image.open(written[0]) as full, image.open(written[1]) as small:
+        assert full.size == (400, 300)
+        assert small.size == (100, 75)  # a quarter of each side
+
+
 def test_pdf_fonttype_scoped_not_leaked(out_dir):
     # the PDF save must not mutate global rcParams (rc_context-scoped fonttype)
     import matplotlib as mpl
