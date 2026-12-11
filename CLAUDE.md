@@ -24,3 +24,15 @@ mixed.
 - Interpreter downloads are deliberate only: the user-level uv policy is
   `python-downloads = "manual"` — a plain `uv venv`/`uv sync` must never
   trigger a CPython download.
+
+## Where things are
+
+Guides sit beside the code they describe. Each loads when a file in its folder is touched.
+
+- `src/idd_figures/CLAUDE.md`: the package, and the guide to the beeswarm modules.
+- `src/idd_figures/lib/CLAUDE.md`: the figure library and the modules its groups share.
+- `src/idd_figures/lib/painters/CLAUDE.md`, `lib/layouts/CLAUDE.md` and
+  `lib/helpers/CLAUDE.md`: one per group, each with the group's contract.
+
+The guides ship with the package, so they describe the code and give no orders. Rules for
+changing this repo belong in this file.
