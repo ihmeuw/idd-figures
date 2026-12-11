@@ -737,6 +737,65 @@ a `zorder` to `trajectory_panel`, to `lines_panel` with a band, or to `histogram
 with an outline (the pooled layer's is the default 1), so the level arguments leave their
 pictures as they are.
 
+## The second round, done in their worktree (2026-12-10)
+
+Bobby's go-ahead of 2026-12-10 covered rewriting the worktree's modules to the current
+forms, with idd-figures at bac2a0e (pushed). Before the edits, the worktree's 288 figure
+tests were run with their interpreter against this repo's source: 77 failed, each on a
+removed argument (`lines_panel(sort=)` 20, `bars_panel(x=)` 12, `trajectory_panel(order=)`
+11, `areas_panel(value=)` 11, the heatmap's edges 6, `pies_panel(max_radius=)` 6,
+`range_bars_panel(group_order=)` 5, `composition_arrows_panel(end=)` 4,
+`composition_panel(text=)` 2).
+
+The edits (7 modules, 2 test files). Their figure types keep their signatures:
+
+| Module | Change |
+|---|---|
+| `loss.py` | the waterfall: `bar_positions(..., base="base")`, then `bars_panel` |
+| `compare.py` | the grouped bars: `bar_positions(arrangement="grouped")`, then `bars_panel`; the ECDF passes no `sort` |
+| `timeseries.py` | the bands: `stack_bands`, then `areas_panel`; the units' lines and the group's line: rows through `sort_within` (the painter's old default) |
+| `composition.py` | the texts: `point_labels` on `ternary_xy(ax, rows, ...)` after each `composition_panel` call (the dots, then the crosses); the arrows: `arrow_steps(frame, start, end, total=ax.ternary_sum)`, then the painter with `start=` |
+| `dispersion.py` | the paths: rows through `sort_within(rows, year, within=unit)`, and `end_col=` with `end_values=`; the background lines and the curves pass no `sort`; the range bars: `range_bar_positions` and `range_dot_positions` on one set of placing options (group order, pair offset), then `range_bars_panel` |
+| `levels.py` | `series_panel(sort=)`: `sort_within` when true; the stacked bars: `bar_positions(interval=)`, then `bars_panel(interval=("interval_lo", "interval_hi"))`, with `INTERVAL_ON_BAR` `cap_s` 16; the pies: `max_radius` to `pie_wedges`; the heatmap: `heatmap_cells`, `text_tones` when values are written, then the painter with `text_color=`; the share areas: `stack_bands` |
+| `spec_histograms.py` | a layer whose style has a `zorder` passes `outline_zorder`, one over it |
+
+`ihdi_compare.py` and `linked.py` needed no edit (they failed through the figure types
+above), nor did `maps.py` (it calls `bin_legend_cell`, whose arguments did not change); the
+first table of the section above lists them too widely. In the tests,
+`test_spec_histograms.py` asserts the outline's level and `test_composition.py` has one new
+test (a text beside a dot and one beside a cross).
+
+Checked as on 2026-12-09 (their interpreter, `PYTHONPATH` naming the worktree's `src` and
+this repo's `src`; outputs under `port_20261207/paradigm_20261210/` in their scratch
+label): 1,512 tests pass and 7 are skipped; ruff check and format clean; mypy reports
+nothing in their 149 source files. The figures their tests draw, hashed by the plugin of
+2026-12-09: the 273 figures of the 282 figure tests that exist on their main are identical
+to their main on its installed idd-figures (abeae4c), and the 285 figures of the full suite
+are identical to the worktree's run of 2026-12-09.
+
+The first comparison had one figure different, which is the row of the table for
+`spec_histograms.py`: with a `zorder` in a layer's style the painter used to draw the
+outline one level over it and now takes `outline_zorder` (default 2). Their own styles are
+not affected (the pooled layer's `zorder` is 1), but a test's style has `zorder` 2 with an
+outline, whose bottom edge then fell under the axis line (228 pixels, by 1 of 255). The
+sentence of the section above on `histogram_panel` holds for their styles only.
+
+The removed default sort raises nothing, and the tests' frames are mostly in the order of
+x, so nine more figures were drawn from shuffled rows on both sides (lines with background
+units, the composition time series, paths with dots, lines and curves behind them, range
+bars with unit dots): all identical.
+
+One difference that no tested picture shows: without `end_years`, the end markers of a
+path are on its first and last row (after the sort, its first and last year). The old
+painter marked every row at the path's first or last year. The two are the same for a
+frame with one row per unit and year, which is the frame the type documents.
+
+Committed and pushed the same day on Bobby's word: their 7fcb749 on the branch
+`idd-figures-roles-20261209` (15 files: the 14 changed in the two rounds and `uv.lock`,
+which names idd-figures bac2a0e), with their pre-commit hooks passing. Not done: no run
+against an installed bac2a0e (their `.venv` holds abeae4c; the checks above ran against
+this repo's `src`, which is identical to bac2a0e), and nothing was merged into their main.
+
 ## Open points
 
 For idd-figures:
@@ -778,3 +837,7 @@ For Bobby, in their repo:
   idd-figures`), then re-checked against the installed package.
 - 2026-12-10: before that merge the branch needs the second round set out in the section
   above (eight modules), since idd-figures' painters changed again that day.
+- 2026-12-10, later: the second round is done and the branch is committed and pushed
+  (their 7fcb749, with the lock at bac2a0e; section "The second round, done in their
+  worktree"). Left for Bobby's word: the merge into their main, the sync of their `.venv`
+  and the re-check against the installed package.
