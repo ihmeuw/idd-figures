@@ -140,7 +140,9 @@ def bars_panel(
         )
         _unstick_floating(bars, begins[keep], horizontal=horizontal)
         if interval is not None:
-            with_interval.append(rows.dropna(subset=list(interval)))
+            ends = rows.dropna(subset=list(interval))
+            if len(ends):  # a series with no interval at all adds no empty layer
+                with_interval.append(ends)
         if value_fmt is not None:
             ax.bar_label(
                 bars, fmt=value_fmt, **{"fontsize": 7, "padding": 1, **(value_style or {})}

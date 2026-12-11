@@ -545,6 +545,17 @@ def test_a_bar_without_an_interval_gets_none():
     plt.close(fig)
 
 
+def test_a_series_with_no_interval_at_all_adds_no_interval_layer():
+    df = _PARTS.assign(lo=_PARTS["lo"].where(_PARTS["part"] == "x"))  # only x has both ends
+    fig, ax = plt.subplots()
+    _bars(ax, df, hue_order=["x", "y", "z"], lo="lo", hi="hi", **_BARS)
+    assert len(ax.patches) == 6  # every bar is drawn
+    (segments,) = [c for c in ax.collections if isinstance(c, LineCollection)]
+    assert len(segments.get_segments()) == 2  # x's two intervals; y and z add no empty layer
+    assert len(ax.collections) == 1
+    plt.close(fig)
+
+
 def test_value_fmt_writes_each_bars_value():
     fig, ax = plt.subplots()
     _bars(

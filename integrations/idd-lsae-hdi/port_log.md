@@ -818,8 +818,8 @@ For idd-figures:
   left in the painters (a tick's two ends, a marker size from a radius, a level one over
   another) went the same day, after his ruling that arithmetic is math;
   `tests/lib/painters/test_no_arithmetic.py` keeps it out.
-- `bars_panel` with an interval calls `interval_bars` for every hue level, also for a level
-  whose ends are all missing: an empty layer, nothing drawn. It could skip the call.
+- Closed 2026-12-10: `bars_panel` with an interval no longer calls `interval_bars` for a
+  hue level whose ends are all missing (it added an empty layer that drew nothing).
 - Closed 2026-12-08: `facet_grid` takes each panel's scale from a function of the panel
   (abeae4c), for a grid with one log panel.
 - Closed 2026-12-08: `CHANGES.md` lists what a consumer has to act on when it moves its
