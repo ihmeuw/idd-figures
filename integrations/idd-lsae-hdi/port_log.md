@@ -643,9 +643,9 @@ Axes to the cell (`ROLES.md`; `CHANGES.md`, section 2026-12-09). Bobby's go-ahea
 their figure scripts too. Their environment installs idd-figures from GitHub at a locked
 commit, and the idd-figures change is not committed or pushed, so their live tree was not
 edited: its figure functions would fail there until idd-figures is pushed and their lock is
-upgraded. The edits are in a git worktree of their repo, `.claude/worktrees/roles_20261209`
-(gitignored there), on the new branch `idd-figures-roles-20261209` cut at their 7da07bf,
-uncommitted.
+upgraded. The edits were made in a second working copy of their repo (a git worktree cut
+at their 7da07bf), which was removed on 2026-12-10 when the work went onto their main as
+603b90c.
 
 What broke before the edits, measured on their untouched tree with their interpreter and
 this repo's working tree first on the path: of the 282 tests of `tests/lib/figures`, 45
@@ -701,9 +701,9 @@ the tone of its texts, the order of a line's and a path's points, the scaling of
 arrow's ends, the text beside ternary points, the cut of the disputed lines, and the
 layout of a bin legend's swatches.
 
-Their worktree branch `idd-figures-roles-20261209` was written against the forms of
-2026-12-09 and has not been touched since. Eight of its modules call a painter in a form
-that is now removed, and fail with a TypeError or a ValueError once their lock moves:
+Their worktree was written against the forms of 2026-12-09 and has not been touched
+since. Eight of its modules call a painter in a form that is now removed, and fail with a
+TypeError or a ValueError once their lock moves:
 
 | Module | Calls that change |
 |---|---|
@@ -790,11 +790,16 @@ path are on its first and last row (after the sort, its first and last year). Th
 painter marked every row at the path's first or last year. The two are the same for a
 frame with one row per unit and year, which is the frame the type documents.
 
-Committed and pushed the same day on Bobby's word: their 7fcb749 on the branch
-`idd-figures-roles-20261209` (15 files: the 14 changed in the two rounds and `uv.lock`,
-which names idd-figures bac2a0e), with their pre-commit hooks passing. Not done: no run
-against an installed bac2a0e (their `.venv` holds abeae4c; the checks above ran against
-this repo's `src`, which is identical to bac2a0e), and nothing was merged into their main.
+On their main the same day, on Bobby's word: their 603b90c, one commit over 7da07bf (15
+files: the 14 changed in the two rounds and `uv.lock`, which names idd-figures bac2a0e),
+with their pre-commit hooks and their CI Lint run passing. The worktree is removed.
+
+Their `.venv` was then synced to bac2a0e and their full suite run on main against the
+installed package: 1,510 tests pass, 7 are skipped and 4 fail. The four are in
+`test_results_hdi.py` and come from uncommitted work in progress in their tree (a stats
+script, not figure code); they passed in the run above, which did not have it. Every
+figure of this run is identical to the run against this repo's `src` (1,512 tests) and to
+their tree before the edits on abeae4c (the 273 figures).
 
 ## Open points
 
@@ -832,12 +837,7 @@ For Bobby, in their repo:
 - Type 12 raises where a unit has no row at some year, and types 12 and 31 where a share is
   missing or negative (`areas_panel`'s contract: a stack with a hole has no defined shape).
   The old painters drew such a frame as given. No driver case has one.
-- 2026-12-09: the worktree branch `idd-figures-roles-20261209` (section above) is to be
-  merged after idd-figures is pushed and their lock is upgraded (`uv lock --upgrade-package
-  idd-figures`), then re-checked against the installed package.
-- 2026-12-10: before that merge the branch needs the second round set out in the section
-  above (eight modules), since idd-figures' painters changed again that day.
-- 2026-12-10, later: the second round is done and the branch is committed and pushed
-  (their 7fcb749, with the lock at bac2a0e; section "The second round, done in their
-  worktree"). Left for Bobby's word: the merge into their main, the sync of their `.venv`
-  and the re-check against the installed package.
+- Closed 2026-12-10: their figure modules call idd-figures in its forms of that day, on
+  their main as 603b90c with their lock at bac2a0e, their `.venv` synced and their suite
+  run against the installed package (section "The second round, done in their
+  worktree").
