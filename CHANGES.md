@@ -29,7 +29,7 @@ calls themselves
 and draw what they drew before. A consumer that calls only those, with none of the options
 an entry lists as removed, changes nothing, except for the default order (last entry).
 
-## 2026-12-16
+## 2026-12-16 (0abd3d8; the kernel's entry, 1877bcf)
 
 Additions made the same day (not listed, as above): a legend row under the panels
 (`legend_at="below"`, `footroom=`), the rows a cell's helpers computed
