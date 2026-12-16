@@ -12,6 +12,7 @@ Step 5). The functions mirror ``beeswarm_core._layout_swarm`` and
 import ctypes
 import functools
 import pathlib
+import shutil
 import subprocess
 
 import numpy as np
@@ -24,9 +25,29 @@ _F64 = ndpointer(np.float64, flags="C_CONTIGUOUS")
 _I64 = ndpointer(np.int64, flags="C_CONTIGUOUS")
 
 
+def compiler():
+    """The gcc that ``build()`` would run (its path), or None when none is on PATH.
+
+    The check to make before building: the kernel needs a C compiler, and an
+    environment without one keeps the Python engines."""
+    return shutil.which("gcc")
+
+
 def build():
-    """Compile the kernel. One gcc invocation, libm only."""
-    cmd = ["gcc", "-O2", "-std=c99", "-shared", "-fPIC", "-o", str(LIB), str(SRC), "-lm"]
+    """Compile the kernel and return the library's path. One gcc invocation, libm only.
+
+    Raises RuntimeError, before anything is run, when there is no gcc on PATH
+    (see :func:`compiler`). The library is written beside the C source, so that
+    folder (inside the installed package) has to be writable."""
+    gcc = compiler()
+    if gcc is None:
+        msg = (
+            "the beeswarm C kernel needs a C compiler and no gcc is on PATH. The kernel is "
+            'optional: without it the layouts run in Python (backend="auto"). To have it, '
+            "make gcc available and call idd_figures.beeswarm_c.build() again"
+        )
+        raise RuntimeError(msg)
+    cmd = [gcc, "-O2", "-std=c99", "-shared", "-fPIC", "-o", str(LIB), str(SRC), "-lm"]
     subprocess.run(cmd, check=True)  # noqa: S603  fixed argv, no user input
     return LIB
 

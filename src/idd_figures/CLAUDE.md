@@ -39,6 +39,27 @@ The placement of a beeswarm's dots, kept apart from drawing them.
   kernel when it is available and the configuration has a C engine, and Python otherwise;
   `backend="c"` raises instead of falling back; `backend="python"` always runs Python.
 
+### Compiling the C kernel
+
+An install of idd-figures has the C source and no compiled library: nothing compiles it
+when the package is installed, and `backend="auto"` runs Python, with no message, until it
+is built. `idd_figures.beeswarm_core.has_fast_backend()` says whether the kernel will be
+used.
+
+The build needs gcc on `PATH`. `idd_figures.beeswarm_c.compiler()` returns the gcc that
+would be run, or None when there is none; `gcc --version` in the shell is the same check.
+With a compiler, the build is one command, run with the environment's Python:
+
+```
+python -c "import idd_figures.beeswarm_c as c; print(c.compiler()); print(c.build())"
+```
+
+It prints the compiler and the path of the library it wrote, `_c/libbeeswarm_core.so`
+beside the C source, inside the installed package: that folder has to be writable. Without
+a compiler `build()` raises a RuntimeError that says so and runs nothing; the Python
+engines give the same layouts, more slowly. A library older than its C source does not
+count as available: after an update that changes the C source, the build is run again.
+
 In a figure a beeswarm has no painter of its own: `lib/helpers/beeswarm.py` computes the
 positions on the Axes, through the layout's `on_axes`, and the scatter painter draws the
 dots.
