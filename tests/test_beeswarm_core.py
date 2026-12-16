@@ -136,6 +136,70 @@ class TestFindOptimalSize:
         assert best_d == 0.5
         assert result is not None
 
+    @staticmethod
+    def _counting(monkeypatch):
+        """Count the layouts ``find_optimal_size`` runs."""
+        import idd_figures.beeswarm_core as core
+
+        calls = []
+        real = core.layout
+
+        def counted(*args, **kwargs):
+            calls.append(args[2])  # dx: the diameter tried, in category units
+            return real(*args, **kwargs)
+
+        monkeypatch.setattr(core, "layout", counted)
+        return calls
+
+    def test_nothing_fits_takes_two_layouts(self, anchors, monkeypatch):
+        """The first diameter fails, the smallest fails: the search ends there, and the
+        layout returned is the one run at the smallest diameter (not run again)."""
+        cat, val = anchors
+        calls = self._counting(monkeypatch)
+        with pytest.warns(RuntimeWarning, match="no valid layout"):
+            best_d, result, history = find_optimal_size(cat, val, 1e-6, 0.01, 0.02, 0.5, 60.0)
+        assert len(calls) == 2
+        assert [h["lower_end"] for h in history] == [False, True]
+        assert history[-1]["d_test"] == 0.5 and not history[-1]["valid"]
+        assert best_d == 0.5
+        again = layout(cat, val, 0.5 * 0.01, 0.5 * 0.02)
+        assert np.array_equal(again[0], result[0])
+
+    @pytest.mark.parametrize(("margin", "fits"), [(5.0, True), (1e-6, False)])
+    def test_a_fixed_size_takes_one_layout(self, anchors, monkeypatch, margin, fits):
+        """d_min == d_max: the caller has fixed the size, so there is one layout to run,
+        whether it fits (no warning) or not (the warning)."""
+        import warnings
+
+        cat, val = anchors
+        calls = self._counting(monkeypatch)
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            best_d, result, history = find_optimal_size(cat, val, margin, 0.01, 0.02, 20.0, 20.0)
+        assert len(calls) == 1 and len(history) == 1
+        assert best_d == 20.0 and result is not None
+        assert history[0]["valid"] is fits
+        assert bool(caught) is (not fits)
+
+    def test_smallest_fits_after_the_first_try_fails(self, anchors, monkeypatch):
+        """The first diameter fails and the smallest fits: the search goes on between
+        the two and ends on a diameter that fits, without the warning."""
+        import warnings
+
+        cat, val = anchors
+        low = layout(cat, val, 0.5 * 0.01, 0.5 * 0.02)
+        middle = layout(cat, val, 30.25 * 0.01, 30.25 * 0.02)
+        margin = (low[2] + middle[2]) / 2.0  # the smallest fits, the first midpoint does not
+        calls = self._counting(monkeypatch)
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            best_d, result, history = find_optimal_size(cat, val, margin, 0.01, 0.02, 0.5, 60.0)
+        assert [h["valid"] for h in history[:2]] == [False, True]
+        assert history[1]["lower_end"]
+        assert len(calls) == len(history) > 2
+        assert 0.5 <= best_d < 30.25
+        assert result[2] <= margin
+
 
 class TestBackendDispatch:
     def test_backend_validation(self, anchors):

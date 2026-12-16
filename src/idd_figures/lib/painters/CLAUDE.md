@@ -15,7 +15,8 @@ returns it.
 - **No Figure and no IO.**
 - What a painter may do with what it is handed: pass values to matplotlib as given, select
   rows and look up style, and compare in order to refuse rows that break its data
-  contract.
+  contract. A place given in fractions of the Axes, or of a rectangle the painter draws,
+  is such a value: matplotlib has those coordinates.
 
 In the source repo, `tests/lib/painters/test_no_arithmetic.py` reads the painters' source
 and fails on an arithmetic operator or on such a call.
@@ -30,8 +31,8 @@ is not about them.
   pies, trajectory, composition (ternary) and maps.
 - `legend.py`: a bin legend drawn as a panel of its own.
 - `annotations.py`: marks drawn over a panel's data (reference lines, a shaded region,
-  intervals, texts beside points, a corner text, a legend). Each is a separate painter
-  call on the same Axes.
+  intervals, texts beside points, a corner text, a panel's letter, a legend). Each is a
+  separate painter call on the same Axes.
 - `layers.py`: several painter calls on one Axes, as one painter.
 
 ## More

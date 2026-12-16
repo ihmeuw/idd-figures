@@ -195,6 +195,28 @@ def test_pair_offset_and_bar_width_set_the_distance_from_the_groups_position():
     )
 
 
+@pytest.mark.parametrize("years", ["treated", ("treated",), ["treated"]])
+def test_one_value_for_years_puts_one_bar_on_each_groups_position(years):
+    place = {"group_col": "gid", "years": years, "pair_col": "arm"}
+    bars = range_bar_positions(_STATS, **place)
+    assert bars["arm"].tolist() == ["treated", "treated"]
+    assert bars["position"].tolist() == [0.0, 1.0]
+    assert bars["position"].dtype == "float64"
+    assert bars["tick_left"].tolist() == pytest.approx([-0.19, 0.81])
+    assert bars["tick_right"].tolist() == pytest.approx([0.19, 1.19])
+    # the offset is a pair's: it does not move a bar that is alone
+    assert range_bar_positions(_STATS, pair_offset=0.3, **place)["position"].tolist() == [0.0, 1.0]
+    dots = range_dot_positions(_VALUES, group_order=[1, 2], **place)
+    assert dots["value"].tolist() == [3.0, 4.0, 6.0]
+    assert (np.abs(dots["position"].to_numpy() - [0.0, 0.0, 1.0]) <= 0.5 * 0.38 * 0.7).all()
+
+
+def test_years_is_one_value_or_a_pair():
+    for wrong in ((), (1, 2, 3)):
+        with pytest.raises(ValueError, match="one value or a pair"):
+            range_bar_positions(_STATS, group_col="gid", years=wrong, pair_col="arm")
+
+
 def test_the_groups_run_in_the_rows_order_or_in_group_order():
     backwards = range_bar_positions(_STATS.iloc[::-1], **_PLACE)  # group 2 appears first
     assert backwards["gid"].tolist() == [2, 2, 1, 1]

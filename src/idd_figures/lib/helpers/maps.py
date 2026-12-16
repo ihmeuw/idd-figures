@@ -21,10 +21,11 @@ def clip_to_extent(gdf, extent):
     map's ``[lon_min, lon_max, lat_min, lat_max]``.
 
     Returns: a GeoDataFrame of the cut geometries; rows that lie outside are
-    gone, and it is empty when nothing lies inside. A layer that covers the
-    globe (the disputed boundaries) is cut with this before
-    :func:`idd_figures.lib.painters.maps.disputed_boundary_painter` draws it,
-    which draws every line it is given.
+    gone, and it is empty when nothing lies inside. A layer of lines that
+    covers the globe (the disputed boundaries) is cut with this before
+    :func:`idd_figures.lib.painters.maps.outline_painter` draws it, which draws
+    every line it is given. A layer of polygons is not cut for that painter: a
+    polygon cut by the box gets the box's edge as part of its outline.
 
     Recommended in: the caller. ``map_cell``, ``map_panel`` and ``map_facet``
     (:mod:`idd_figures.lib.layouts.maps`) run it on their ``disputed_gdf``.

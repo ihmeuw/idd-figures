@@ -61,6 +61,14 @@ def _resolve_size(size, df):
     raise TypeError(msg)
 
 
+def _resolve_linewidths(linewidths, df):
+    """``linewidths`` as given, or, when it names a column, that column's values (one
+    number when the column holds one value, as for a size)."""
+    if isinstance(linewidths, str):
+        return _resolve_size(linewidths, df)
+    return linewidths
+
+
 def scatter_panel(
     ax,
     df,
@@ -88,7 +96,10 @@ def scatter_panel(
     """Draw a scatter onto ``ax`` and return ``ax``.
 
     ``size`` is the marker size in points squared: a number, or the name of a
-    column that holds each dot's (``s_default`` when None).
+    column that holds each dot's (``s_default`` when None). ``linewidths`` is the
+    width of the dots' stroke in points: what ``Axes.scatter`` takes, or the name of
+    a column that holds it (a beeswarm's rows carry the width they were placed for:
+    ``helpers.beeswarm.BEESWARM_DOTS``).
 
     Colour is one of three encodings. ``color`` is one colour for every point.
     ``hue`` + ``colors`` (a dict) colours by group, one legend entry per group:
@@ -115,7 +126,6 @@ def scatter_panel(
     marks = {
         "alpha": alpha,
         "edgecolors": edgecolors,
-        "linewidths": linewidths,
         "marker": marker,
         "zorder": zorder,
         "rasterized": rasterized,
@@ -130,6 +140,7 @@ def scatter_panel(
                 s=s_default if sg is None else sg,
                 color=colors.get(key, missing_color),
                 label=str(key),
+                linewidths=_resolve_linewidths(linewidths, g),
                 **marks,
             )
     else:
@@ -139,7 +150,15 @@ def scatter_panel(
             if color_col is None
             else {"c": df[color_col], "cmap": cmap, "norm": norm}
         )
-        ax.scatter(df[x], df[y], s=s_default if s is None else s, label=label, **encoding, **marks)
+        ax.scatter(
+            df[x],
+            df[y],
+            s=s_default if s is None else s,
+            label=label,
+            linewidths=_resolve_linewidths(linewidths, df),
+            **encoding,
+            **marks,
+        )
     return ax
 
 

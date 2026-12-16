@@ -15,9 +15,12 @@ from idd_figures.lib import example_data as ed
 from idd_figures.lib.bins import categorical_from_bins
 from idd_figures.lib.colors import binned_colormap
 from idd_figures.lib.painters.maps import (
+    ADMIN1_OUTLINE,
+    BOUNDARY_OUTLINE,
+    DISPUTED_OUTLINE,
     basemap_painter,
     choropleth_painter,
-    disputed_boundary_painter,
+    outline_painter,
     raster_painter,
 )
 
@@ -199,22 +202,183 @@ def test_basemap_admin1_style_overrides_hardcoded_default():
     plt.close(fig)
 
 
-def test_disputed_draws_every_line_it_is_given_and_cuts_nothing():
-    gdf = ed.make_admin_polygons()  # reuse polygons as stand-in disputed boundaries
+def test_the_outline_painter_draws_every_line_it_is_given_and_cuts_nothing():
+    gdf = ed.make_admin_polygons()
     fig, ax = _geoax()
-    disputed_boundary_painter(ax, gdf)
+    assert outline_painter(ax, gdf) is ax
     (lines,) = ax.collections
     assert len(lines.get_paths()) == len(gdf)  # the cut to the extent is the caller's
     removed = {"extent": [0, 3, 0, 2]}
     with pytest.raises(TypeError, match="extent"):
-        disputed_boundary_painter(ax, gdf, **removed)
+        outline_painter(ax, gdf, **removed)
     plt.close(fig)
 
 
-def test_disputed_draws_nothing_for_an_empty_frame():
+def test_the_outline_painter_draws_nothing_for_an_empty_frame():
     fig, ax = _geoax()
-    disputed_boundary_painter(ax, ed.make_admin_polygons().iloc[:0])
+    outline_painter(ax, ed.make_admin_polygons().iloc[:0])
     assert not ax.collections
+    plt.close(fig)
+
+
+def _look(lines):
+    """A line layer as drawn: colour, width, whether it is dashed, level."""
+    dashed = lines.get_linestyle()[0][1] is not None
+    return (tuple(lines.get_edgecolor()[0]), lines.get_linewidths()[0], dashed, lines.get_zorder())
+
+
+def test_the_outline_painter_draws_the_look_and_the_level_it_is_given():
+    from matplotlib.colors import to_rgba
+
+    gdf = ed.make_admin_polygons()
+    fig, ax = _geoax()
+    outline_painter(ax, gdf)
+    outline_painter(ax, gdf, color="red", linewidth=1.5, linestyle=":", alpha=0.5, zorder=2.5)
+    outline_painter(ax, gdf, **DISPUTED_OUTLINE)
+    plain, styled, disputed = ax.collections
+    assert _look(plain) == (to_rgba("black"), 0.5, False, 3)  # over the data, which is at 2
+    assert _look(styled) == (to_rgba("red", 0.5), 1.5, True, 2.5)
+    assert _look(disputed) == (to_rgba("darkgrey"), 0.25, True, 3)  # the dashed grey line
+    plt.close(fig)
+
+
+def _every_layer(**styles):
+    """A map with each of its layers on a frame of its own length, to tell them apart."""
+    from idd_figures.lib.geo_fixture import SYNTHETIC_EXTENT, make_synthetic_continents
+    from idd_figures.lib.painters.maps import map_cell_painter
+
+    gdf = make_synthetic_continents()
+    cmap, norm, _ = binned_colormap(_BINS)
+    fig, ax = _geoax()
+    map_cell_painter(
+        ax,
+        extent=SYNTHETIC_EXTENT,
+        gdf=gdf,
+        value_col="value",
+        cmap=cmap,
+        norm=norm,
+        base_admin_gdf=gdf,
+        admin1_gdf=gdf,
+        boundary_gdf=gdf,
+        disputed_gdf=gdf,
+        ocean=False,
+        **styles,
+    )
+    return fig, ax
+
+
+def test_map_cell_draws_its_three_outline_layers_with_the_one_painter_and_their_own_looks():
+    from matplotlib.colors import to_rgba
+
+    fig, ax = _every_layer()
+    backdrop, admin1, fill, boundary, disputed = ax.collections
+    assert (backdrop.get_zorder(), fill.get_zorder()) == (1, 2)
+    assert _look(admin1) == (to_rgba("darkgrey"), 0.25, False, 1)
+    assert _look(boundary) == (to_rgba("black"), 0.5, False, 3)
+    assert _look(disputed) == (to_rgba("darkgrey"), 0.25, True, 3)
+    assert ADMIN1_OUTLINE == {"color": "darkgrey", "linewidth": 0.25, "zorder": 1}
+    assert BOUNDARY_OUTLINE == {"color": "black", "linewidth": 0.5, "zorder": 3}
+    assert DISPUTED_OUTLINE["linestyle"] == "--"
+    plt.close(fig)
+
+
+def test_each_map_layers_level_is_the_zorder_key_of_its_style():
+    fig, ax = _every_layer(
+        backdrop_style={"zorder": 0.5},
+        admin1_style={"zorder": 2.5},
+        poly_style={"zorder": 2.2},
+        boundary_style={"zorder": 4, "linestyle": ":", "alpha": 0.5},
+        disputed_style={"zorder": 6},
+    )
+    assert [c.get_zorder() for c in ax.collections] == [0.5, 2.5, 2.2, 4, 6]
+    boundary = ax.collections[3]
+    assert _look(boundary)[2]  # the overlay takes a line style now, as the other outlines do
+    assert boundary.get_edgecolor()[0][3] == 0.5
+    plt.close(fig)
+    # the admin 1 outlines over the fill and under the boundary, which is the one key
+    fig, ax = _every_layer(admin1_style={"zorder": 2.5})
+    assert [c.get_zorder() for c in ax.collections] == [1, 2.5, 2, 3, 3]
+    plt.close(fig)
+
+
+def test_basemap_lines_take_a_level_too():
+    gdf = ed.make_admin_polygons()
+    fig, ax = _geoax()
+    basemap_painter(
+        ax,
+        ocean=False,
+        base_admin_gdf=gdf,
+        admin1_gdf=gdf,
+        backdrop_style={"zorder": 1.5},
+        admin1_style={"zorder": 4},
+    )
+    assert [c.get_zorder() for c in ax.collections] == [1.5, 4]
+    with pytest.raises(ValueError, match=r"admin1_style: unknown style keys \['level'\]"):
+        basemap_painter(ax, ocean=False, admin1_gdf=gdf, admin1_style={"level": 4})
+    plt.close(fig)
+
+
+def test_the_boundary_overlay_of_a_map_cell_goes_with_the_data():
+    from idd_figures.lib.geo_fixture import SYNTHETIC_EXTENT, make_synthetic_continents
+    from idd_figures.lib.painters.maps import map_cell_painter
+
+    gdf = make_synthetic_continents()
+    cmap, norm, _ = binned_colormap(_BINS)
+    data = {"gdf": gdf, "value_col": "value", "cmap": cmap, "norm": norm}
+    counts = []
+    for options in ({}, {**data, "draw_data": False}, data):
+        fig, ax = _geoax()
+        map_cell_painter(ax, extent=SYNTHETIC_EXTENT, boundary_gdf=gdf, ocean=False, **options)
+        counts.append(len(ax.collections))
+        plt.close(fig)
+    assert counts == [0, 0, 2]  # no data layer, a preview, the fill and its overlay
+
+
+def test_poly_style_antialiased_reaches_the_fill_and_the_missing_fill():
+    import numpy as np
+
+    from idd_figures.lib.geo_fixture import SYNTHETIC_EXTENT, make_synthetic_continents
+    from idd_figures.lib.painters.maps import map_cell_painter
+
+    gdf = make_synthetic_continents()
+    gdf.loc[gdf.index[0], "value"] = np.nan
+    cmap, norm, _ = binned_colormap(_BINS)
+    drawn = {}
+    for name, poly_style in (("default", None), ("off", {"antialiased": False})):
+        fig, ax = _geoax()
+        map_cell_painter(
+            ax,
+            extent=SYNTHETIC_EXTENT,
+            gdf=gdf,
+            value_col="value",
+            cmap=cmap,
+            norm=norm,
+            ocean=False,
+            missing_color="lightgrey",
+            poly_style=poly_style,
+        )
+        fill, missing = ax.collections
+        drawn[name] = (list(fill.get_antialiased()), list(missing.get_antialiased()))
+        plt.close(fig)
+    assert drawn["default"] == ([True], [True])  # matplotlib's own, when nothing is said
+    assert drawn["off"] == ([False], [False])
+    fig, ax = _geoax()
+    choropleth_painter(ax, gdf, value_col="value", cmap=cmap, norm=norm, antialiased=False)
+    assert list(ax.collections[0].get_antialiased()) == [False]
+    plt.close(fig)
+
+
+def test_map_cell_letter_is_the_panel_letter_painters():
+    from idd_figures.lib.geo_fixture import SYNTHETIC_EXTENT
+    from idd_figures.lib.painters.maps import map_cell_painter
+
+    fig, ax = _geoax()
+    map_cell_painter(ax, extent=SYNTHETIC_EXTENT, ocean=False, draw_data=False, panel_letter="A")
+    (letter,) = ax.texts
+    assert letter.get_position() == (0.02, 0.98)
+    assert letter.get_transform() == ax.transAxes
+    assert (letter.get_fontsize(), letter.get_fontweight()) == (24, "bold")
+    assert (letter.get_ha(), letter.get_va()) == ("left", "top")
     plt.close(fig)
 
 
@@ -238,7 +402,7 @@ def test_the_map_painters_leave_the_aspect_as_the_cell_set_it():
             norm=norm,
             boundary_gdf=gdf,
         )
-        disputed_boundary_painter(ax, gdf)
+        outline_painter(ax, gdf, **DISPUTED_OUTLINE)
         assert ax.get_aspect() == 2.5
         assert ax.get_adjustable() == adjustable
         plt.close(fig)

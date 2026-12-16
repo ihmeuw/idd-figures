@@ -1,7 +1,7 @@
 """Annotation painters: marks drawn over a panel's data.
 
 Reference lines, a shaded rectangle, interval segments, a text beside chosen
-points, a note in a corner of the axes and a legend inside the axes. Each takes the Axes and the
+points, a note in a corner of the axes, a panel's letter and a legend inside the axes. Each takes the Axes and the
 data argument a grid cell passes, draws, and returns the Axes: a second call on
 an Axes another painter drew on (a further ``paint(...)`` in a cell's list).
 
@@ -12,7 +12,9 @@ as arguments, or one row per mark. Axes precondition: none.
 
 Sizes and shifts are passed to matplotlib as given: a cap's ``cap_s`` is the
 marker area ``Axes.scatter`` takes, a text's ``offset`` is the shift in points
-``Axes.annotate`` takes, and a rectangle is given by its four sides.
+``Axes.annotate`` takes, and a rectangle is given by its four sides. A place given
+as fractions (of the Axes for a panel's letter, of the rectangle for a shade's
+text) is passed on too: matplotlib has those coordinates.
 
 None of them sets a scale or an aspect. A legend inside the axes needs an
 explicit ``loc``: ``"best"`` is matplotlib's automatic placement, which the house
@@ -32,6 +34,7 @@ __all__ = [
     "axes_legend",
     "corner_text",
     "interval_bars",
+    "panel_letter",
     "point_labels",
     "reference_lines",
     "shaded_region",
@@ -43,6 +46,15 @@ _ANCHORS = {
     "lower right": (False, True),
     "upper left": (True, False),
     "upper right": (False, False),
+}
+
+# anchor name -> ((x, y) of the point in fractions of the rectangle, the shift in
+# points that puts a text 4 points inside it, the text's alignment to the point)
+_SIDE_ANCHORS = {
+    "lower center": ((0.5, 0.0), (0, 4), "center", "bottom"),
+    "upper center": ((0.5, 1.0), (0, -4), "center", "top"),
+    "center left": ((0.0, 0.5), (4, 0), "left", "center"),
+    "center right": ((1.0, 0.5), (-4, 0), "right", "center"),
 }
 
 # corner name -> ((x, y) of that corner in axes fractions, the default shift in
@@ -159,13 +171,26 @@ def shaded_region(
     at ``zorder``, under the marks.
 
     ``text`` is centred in the rectangle as it is drawn (on a log axis that is
-    the middle of the drawn rectangle, not the mean of its two sides), or sits in
-    its ``anchor`` corner (``"lower left"``, ``"lower right"``, ``"upper left"``,
-    ``"upper right"``), 4 points inside; a rectangle with a ``None`` side needs
-    an ``anchor``. ``text_style`` are ``Axes.annotate`` text options over the
-    default (11 points, dark grey, z-order 1: over a rectangle at the default
-    ``zorder``; a rectangle raised over 1 needs the text's ``zorder`` raised with
-    it).
+    the middle of the drawn rectangle, not the mean of its two sides), or sits at
+    its ``anchor``; a rectangle with a ``None`` side needs an ``anchor``. An
+    anchor is:
+
+    - a corner (``"lower left"``, ``"lower right"``, ``"upper left"``,
+      ``"upper right"``): the text 4 points inside it;
+    - the middle of a side (``"lower center"``, ``"upper center"``,
+      ``"center left"``, ``"center right"``): the text 4 points inside it;
+    - a pair of fractions ``(across, up)`` of the rectangle, ``(0, 0)`` its lower
+      left corner and ``(1, 1)`` its upper right one: the text centred on that
+      point (``text_style``'s ``ha`` / ``va`` align it otherwise).
+
+    The middle of a side and a pair of fractions are read from the rectangle as
+    it is drawn, an open side at the axes' edge: the text of a band that runs to
+    the edge sits in the middle of what is visible of it, wherever the limits
+    end up. A closed side beyond the limits is still the rectangle's side, so
+    such a text can lie outside the axes. ``text_style`` are ``Axes.annotate``
+    text options over the default (11 points, dark grey, z-order 1: over a
+    rectangle at the default ``zorder``; a rectangle raised over 1 needs the
+    text's ``zorder`` raised with it).
     """
     (x0, x1), (y0, y1) = x, y
     open_sided = None in (x0, x1, y0, y1)
@@ -191,6 +216,23 @@ def shaded_region(
             text, (0.5, 0.5), xycoords=rectangle, **{"ha": "center", "va": "center", **look}
         )
         return ax
+    if not isinstance(anchor, str):
+        # fractions of the rectangle as matplotlib draws it: nothing is computed here
+        ax.annotate(
+            text, tuple(anchor), xycoords=rectangle, **{"ha": "center", "va": "center", **look}
+        )
+        return ax
+    if anchor in _SIDE_ANCHORS:
+        point, inside, ha, va = _SIDE_ANCHORS[anchor]
+        ax.annotate(
+            text,
+            point,
+            xycoords=rectangle,
+            xytext=inside,
+            textcoords="offset points",
+            **{"ha": ha, "va": va, **look},
+        )
+        return ax
     _shade_corner_text(ax, text, anchor, (x0, x1), (y0, y1), look)
     return ax
 
@@ -202,7 +244,10 @@ def _shade_corner_text(ax, text, anchor, x_sides, y_sides, text_style):
     text follows the rectangle wherever the limits end up.
     """
     if anchor not in _ANCHORS:
-        msg = f"shaded_region: anchor must be one of {list(_ANCHORS)}, got {anchor!r}"
+        msg = (
+            f"shaded_region: anchor must be one of {[*_ANCHORS, *_SIDE_ANCHORS]} or a pair of "
+            f"fractions of the rectangle, got {anchor!r}"
+        )
         raise ValueError(msg)
     left, lower = _ANCHORS[anchor]
     x_side = x_sides[0] if left else x_sides[1]
@@ -372,6 +417,46 @@ def corner_text(
         va="bottom" if fy == 0 else "top",
         fontsize=fontsize,
         color=color,
+        **text_kwargs,
+    )
+    return ax
+
+
+def panel_letter(
+    ax,
+    _data=None,
+    *,
+    letter,
+    x=0.02,
+    y=0.98,
+    fontsize=24,
+    fontweight="bold",
+    ha="left",
+    va="top",
+    **text_kwargs,
+):
+    """Write a panel's letter (the "a" of Figure 1a) on ``ax`` and return ``ax``.
+
+    ``x`` and ``y`` are where the letter is put, in fractions of the Axes
+    (``(0, 0)`` its lower left corner, ``(1, 1)`` its upper right one; a value
+    outside 0 to 1 puts the letter outside the Axes, ``y=1.05`` over its top
+    edge), and ``ha`` / ``va`` say which point of the letter sits there: by
+    default its upper left corner, just inside the Axes' upper left. They are
+    passed to ``Axes.text`` as given, with ``text_kwargs`` (``color``,
+    ``fontfamily``, ...).
+
+    A cell draws its letter with this (``cell(..., letter="a")``), and so does
+    a map panel (``map_cell_painter``'s ``panel_letter``).
+    """
+    ax.text(
+        x,
+        y,
+        letter,
+        transform=ax.transAxes,
+        fontsize=fontsize,
+        fontweight=fontweight,
+        ha=ha,
+        va=va,
         **text_kwargs,
     )
     return ax

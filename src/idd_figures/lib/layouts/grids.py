@@ -44,6 +44,7 @@ import matplotlib.pyplot as plt
 from matplotlib.gridspec import GridSpec, GridSpecFromSubplotSpec
 
 from idd_figures.lib.frames import level_order
+from idd_figures.lib.painters.annotations import panel_letter
 
 __all__ = [
     "axes_call",
@@ -160,6 +161,10 @@ class Cell:
     sharey: str | None = None
     title: str | None = None
     title_kwargs: dict | None = None  # passed to ax.set_title (fontsize, fontweight, pad, ...)
+    # The panel's letter (the "a" of Figure 1a), drawn once the cell is painted, and the
+    # arguments of ``painters.annotations.panel_letter`` that place and style it.
+    letter: str | None = None
+    letter_style: dict | None = None
     # A scale name ("log") or a dict of Axes.set_xscale arguments. The layout sets it when
     # the Axes is created, before the cell is painted: a painter never sets a scale.
     xscale: Any = None
@@ -203,6 +208,15 @@ def cell(at, content, **kw):
     ``sharex`` / ``sharey`` (the name of the cell to share with), ``title`` and
     ``title_kwargs`` are the Axes' own.
 
+    ``letter`` is the panel's letter (the "a" of Figure 1a), which any cell with
+    an Axes can have. The cell draws it once its painters have run, with
+    :func:`idd_figures.lib.painters.annotations.panel_letter`: bold, 24 points,
+    its upper left corner at (0.02, 0.98) of the Axes. ``letter_style`` gives
+    that painter other arguments: ``{"x": -0.08, "y": 1.04}`` puts the letter
+    outside the Axes' upper left corner (``x`` and ``y`` are fractions of the
+    Axes), ``{"fontsize": 12}`` makes it smaller. A nested grid or a blank cell
+    has no Axes and takes no letter.
+
     The values the caller chooses for the Axes are given here, and the cell puts
     them on before it paints, so that a painter finds them set and sets none:
 
@@ -222,6 +236,12 @@ def cell(at, content, **kw):
       (``axes_call("invert_yaxis")``, ``axes_call("margins", x=0)``), made in order
       after the values above.
     """
+    if kw.get("letter") and isinstance(content, (Grid, Blank)):
+        msg = (
+            "letter= is drawn on the cell's Axes; a nested grid or a blank cell has none "
+            "(give the letter to a cell inside the grid)"
+        )
+        raise ValueError(msg)
     return Cell(at=at, content=content, **kw)
 
 
@@ -549,26 +569,40 @@ def _set_cell_values(ax, c, paints):
     _make_calls(ax, c.axes)
 
 
-def _paint_cell(fig, ax, paints):
+def _paint_cell(fig, ax, paints, computed, name):
     """Run a cell's painters in order, then mark the Figure when the content is a
     preview. Rows given as ``on_axes(...)`` are computed on the Axes here, the limits
-    and the size of the Axes being final by now."""
+    and the size of the Axes being final by now; a cell with a ``name`` leaves them in
+    ``computed[name]``, in the painters' order."""
+    rows = []
     for content in paints:
         data = content.data
         if isinstance(data, OnAxes):
             data = data.helper(ax, data.data, **data.kwargs)
+            rows.append(data)
         content.painter(ax, data, **content.kwargs)
+    if name and rows:
+        computed[name] = rows
     for content in paints:
         if content.preview:
             fig._idd_preview = True  # noqa: SLF001 -- own convention, read by io.save_figure
 
 
-def _realize(node, fig, parent_spec, registry, deferred, declared):
+def _letter_cell(ax, c):
+    """The cell's title and its letter, put on once the cell is painted."""
+    if c.title:
+        ax.set_title(c.title, **(c.title_kwargs or {}))
+    if c.letter:
+        panel_letter(ax, None, letter=c.letter, **(c.letter_style or {}))
+
+
+def _realize(node, fig, parent_spec, registry, deferred, declared, computed):
     """Create the tree's Axes and run its painters; queue legends and colour bars.
 
     ``deferred`` collects the ``(ax, content)`` of every legend and colour-bar
     cell, which :func:`_draw_deferred` draws once the whole tree is painted.
     ``declared`` collects the axis scales the cells declare (:func:`_declare_scale`).
+    ``computed`` collects, by cell name, the rows the cell's ``on_axes`` helpers returned.
     """
     gs = _make_gs(node, fig, parent_spec)
     for c in node.cells:
@@ -577,7 +611,7 @@ def _realize(node, fig, parent_spec, registry, deferred, declared):
         content = c.content
 
         if isinstance(content, Grid):
-            _realize(content, fig, sub, registry, deferred, declared)
+            _realize(content, fig, sub, registry, deferred, declared, computed)
             continue
         if isinstance(content, Blank):
             continue
@@ -599,7 +633,7 @@ def _realize(node, fig, parent_spec, registry, deferred, declared):
             late = _OpenLimits(c.xlim if _open(c.xlim) else None, c.ylim if _open(c.ylim) else None)
             deferred.append((ax, late))
         if paints is not None:
-            _paint_cell(fig, ax, paints)
+            _paint_cell(fig, ax, paints, computed, c.name)
         elif isinstance(content, Label):
             kw = dict(content.kwargs)
             ax.axis("off")
@@ -619,8 +653,7 @@ def _realize(node, fig, parent_spec, registry, deferred, declared):
                 ax.axis("off")
             deferred.append((ax, content))
 
-        if c.title:
-            ax.set_title(c.title, **(c.title_kwargs or {}))
+        _letter_cell(ax, c)
 
 
 def _draw_deferred(fig, deferred):
@@ -648,6 +681,12 @@ def panel_grid(spec, *, figsize, fig=None):
     No auto-layout is applied. Returns the Figure; the caller owns IO. Named
     cells are retrievable afterwards via ``fig.axes_by_name`` (name -> Axes).
 
+    What a named cell's ``on_axes(...)`` helpers computed is kept too, in
+    ``fig.rows_by_name``: name -> a list with the rows each helper returned, in the
+    order of the cell's painter calls (the rows the painter was handed, not a copy).
+    A cell without an ``on_axes`` has no entry. A beeswarm's dots as they were
+    placed are ``fig.rows_by_name[name][0]``.
+
     A cell's ``xscale`` / ``yscale`` (a scale name such as ``"log"``, or a dict of
     ``Axes.set_xscale`` arguments) is set on its Axes before its painters run, and
     so are its limits, ticks, axis labels and grid (see :func:`cell`). They belong
@@ -663,9 +702,11 @@ def panel_grid(spec, *, figsize, fig=None):
         fig = plt.figure(figsize=figsize)
     registry: dict = {}
     deferred: list = []
-    _realize(spec, fig, None, registry, deferred, {})
+    computed: dict = {}
+    _realize(spec, fig, None, registry, deferred, {}, computed)
     _draw_deferred(fig, deferred)
     fig.axes_by_name = registry  # post-layout annotation needs the named cells back
+    fig.rows_by_name = computed  # and what their on_axes helpers computed
     return fig
 
 
@@ -725,8 +766,11 @@ def banded_grid(
     colorbar_w=0.6,
     headroom=0.0,
     margins_in=None,
+    legend_at="above",
+    footroom=0.0,
 ):
-    """``body`` under a title row and a legend row, beside a colour-bar column.
+    """``body`` under a title row, with a legend row over or under it, beside a
+    colour-bar column.
 
     ``body`` is a ``grid`` (or one cell's content, such as ``paint(...)``) drawn
     ``body_size = (width, height)`` inches large; a single panel that needs a cell
@@ -736,9 +780,11 @@ def banded_grid(
     - ``title``: a text, or a ``label(...)`` node; a row ``title_h`` inches tall
       across the figure, named ``"title"``.
     - ``legend``: a ``(handles, labels)`` pair, or a ``legend(...)`` node; a row
-      ``legend_h`` inches tall under the title, named ``"legend"``. A pair is
+      ``legend_h`` inches tall across the figure, named ``"legend"``. A pair is
       drawn on one line without a frame; for several lines pass
-      ``legend(pair, ncol=...)`` and a taller ``legend_h``.
+      ``legend(pair, ncol=...)`` and a taller ``legend_h``. ``legend_at`` is where
+      the row is: ``"above"`` (under the title, over the body) or ``"below"``
+      (under the body).
     - ``colorbar``: a mappable, or a ``colorbar(...)`` node; a column
       ``colorbar_w`` inches wide at the right, the bar named ``"colorbar"``. The
       bar is narrow and at the left of the column, over the middle of its height;
@@ -746,34 +792,46 @@ def banded_grid(
 
     ``headroom`` is an empty row of that many inches over the body, for what the
     body draws above its Axes (panel titles, a second x axis): without it that
-    content lies in the band above, or in the top margin.
+    content lies in the band above, or in the top margin. ``footroom`` is the same
+    under the body, for its tick labels and its x axis label: with a legend below,
+    they lie in the legend's row without it (the bottom margin is then under the
+    legend).
 
     The figure is the body plus the bands plus ``margins_in`` (see
     :func:`inch_grid`). Returns the Figure.
     """
+    if legend_at not in ("above", "below"):
+        msg = f'legend_at is "above" or "below", got {legend_at!r}'
+        raise ValueError(msg)
     width, height = body_size
-    rows: list = []  # (inches, content node or None for an empty row, cell name)
+    # Rows over and under the body: (inches, content node or None for an empty row, name)
+    above: list = []
+    below: list = []
     if title is not None:
         node = title if isinstance(title, Label) else label(title, fontsize="large")
-        rows.append((title_h, node, "title"))
+        above.append((title_h, node, "title"))
     if legend is not None:
         node = legend
         if not isinstance(legend, Legend):
             node = Legend(tuple(legend), {"ncol": max(len(legend[1]), 1), "frameon": False})
-        rows.append((legend_h, node, "legend"))
+        (above if legend_at == "above" else below).append((legend_h, node, "legend"))
     if headroom > 0:
-        rows.append((headroom, None, None))
+        above.append((headroom, None, None))
+    if footroom > 0:
+        below.insert(0, (footroom, None, None))
+    body_row = len(above)
+    rows = [*above, (height, None, None), *below]
     widths = [width] if colorbar is None else [width, colorbar_w]
     cells = [
         cell((k, slice(0, len(widths))), node, name=name)
         for k, (_, node, name) in enumerate(rows)
         if node is not None
     ]
-    cells.append(cell((len(rows), 0), body))
+    cells.append(cell((body_row, 0), body))
     if colorbar is not None:
         node = colorbar if isinstance(colorbar, Colorbar) else Colorbar(colorbar)
-        cells.append(cell((len(rows), 1), inset(node, name="colorbar", **_COLORBAR_INSET)))
-    return inch_grid([*(row[0] for row in rows), height], widths, cells, margins_in=margins_in)
+        cells.append(cell((body_row, 1), inset(node, name="colorbar", **_COLORBAR_INSET)))
+    return inch_grid([row[0] for row in rows], widths, cells, margins_in=margins_in)
 
 
 def _share_with(mode, i, j):
@@ -822,6 +880,28 @@ def _facet_title(titles, info):
         return titles(info)
     found = titles.get(key)
     return titles.get(key[0]) if found is None and len(key) == 1 else found
+
+
+def _panel_letters(letters, n, infos=None):
+    """One letter for each of ``n`` panels, in the panels' order, from ``letters``.
+
+    None gives no panel a letter. A sequence gives its items in order (a string
+    its characters); one with fewer items than there are panels raises, and one
+    with more leaves the rest unused. A callable is called with each panel's
+    ``info`` (``infos``; a faceted figure has them).
+    """
+    if letters is None:
+        return [None] * n
+    if callable(letters):
+        if infos is None:
+            msg = "letters is a sequence here: these panels have no info to call it with"
+            raise TypeError(msg)
+        return [letters(info) for info in infos]
+    listed = list(letters)
+    if len(listed) < n:
+        msg = f"letters has {len(listed)} items for {n} panels"
+        raise ValueError(msg)
+    return listed[:n]
 
 
 def _outer_labels(axes, places, *, sharex, sharey, tick_labels, xlabel, ylabel):
@@ -913,6 +993,10 @@ def facet_grid(
     yticks=None,
     grid=None,
     axes=None,
+    legend_at="above",
+    footroom=0.0,
+    letters=None,
+    letter_style=None,
 ):
     """Facet ``painter`` over the unique values of ``row`` and/or ``col``.
 
@@ -931,6 +1015,11 @@ def facet_grid(
     (or the tuple of values) to a title; ``title_style`` (fontsize, fontweight,
     pad, ...) styles every panel title. The panels are named ``"{i}_{j}"`` in
     ``fig.axes_by_name``.
+
+    ``letters`` gives the panels their letters (see :func:`cell`): a sequence
+    taken in the panels' order, row by row (``"abcd"`` or ``["A", "B", "C"]``;
+    fewer letters than panels raises), or a callable ``info -> str``.
+    ``letter_style`` places and styles every one of them.
 
     ``sharex`` / ``sharey`` are ``False``, ``True`` (every panel shares with the
     first), ``"row"`` (the panels of a row share) or ``"col"`` (the panels of a
@@ -954,7 +1043,9 @@ def facet_grid(
     bands and ``margins_in`` (inches) add up to. ``title`` (a figure title row),
     ``legend`` (a legend row) and ``colorbar`` (a colour-bar column) are bands of
     ``title_h`` / ``legend_h`` / ``colorbar_w`` inches, each a cell of its own;
-    see :func:`banded_grid` for what they take. Under a title or legend band,
+    see :func:`banded_grid` for what they take, ``legend_at`` (the legend row
+    over or under the panels) and ``footroom`` (room under the panels for their
+    tick labels and axis label, over a legend below) included. Under a title or legend band,
     panels that have titles get ``panel_title_h`` inches of room for them (as
     ``map_facet`` reserves it), so the titles do not lie in the band. With a
     band or ``margins_in`` but no ``panel``, the figure stays ``figsize`` and
@@ -985,6 +1076,7 @@ def facet_grid(
     shape, places = _facet_places(
         data, row=row, col=col, row_order=row_order, col_order=col_order, ncol=ncol
     )
+    lettered = _panel_letters(letters, len(places), [info for _, _, info in places])
     cells = [
         cell(
             (i, j),
@@ -995,6 +1087,8 @@ def facet_grid(
             sharey=_share_with(sharey, i, j),
             title=_facet_title(titles, info),
             title_kwargs=title_style,
+            letter=letter,
+            letter_style=letter_style,
             xscale=scale(xscale, info),
             yscale=scale(yscale, info),
             xlim=scale(xlim, info),
@@ -1004,11 +1098,14 @@ def facet_grid(
             grid=scale(grid, info),
             axes=scale(axes, info),
         )
-        for i, j, info in places
+        for (i, j, info), letter in zip(places, lettered, strict=True)
     ]
 
     bands = {"title": title, "legend": legend, "colorbar": colorbar}
     if panel is None and margins_in is None and not any(v is not None for v in bands.values()):
+        if footroom:
+            msg = "footroom is room in inches: it goes with panel=, margins_in= or a band"
+            raise ValueError(msg)
         spec = Grid(shape=shape, cells=cells, margins=margins, wspace=wspace, hspace=hspace)
         fig = panel_grid(spec, figsize=figsize or (12, 8))
     else:
@@ -1021,7 +1118,7 @@ def facet_grid(
         if panel is not None and figsize is not None:
             msg = "give panel= (one panel's inches) or figsize= (the whole figure), not both"
             raise ValueError(msg)
-        above = title is not None or legend is not None
+        above = title is not None or (legend is not None and legend_at == "above")
         headroom = panel_title_h if above and titles not in (None, False) else 0.0
         if panel is not None:
             body_size = (
@@ -1041,7 +1138,8 @@ def facet_grid(
                 - inches["bottom"]
                 - (title_h if title is not None else 0)
                 - (legend_h if legend is not None else 0)
-                - headroom,
+                - headroom
+                - footroom,
             )
         fig = banded_grid(
             Grid(shape=shape, cells=cells, wspace=wspace, hspace=hspace),
@@ -1051,6 +1149,8 @@ def facet_grid(
             colorbar_w=colorbar_w,
             headroom=headroom,
             margins_in=margins_in,
+            legend_at=legend_at,
+            footroom=footroom,
             **bands,
         )
     _outer_labels(
@@ -1081,6 +1181,8 @@ def pair_grid(
     title=None,
     title_h=0.5,
     margins_in=None,
+    letters=None,
+    letter_style=None,
 ):
     """Every pair of ``columns`` as a scatter, each column's histogram on the diagonal.
 
@@ -1098,7 +1200,9 @@ def pair_grid(
 
     Each panel is ``panel`` inches; the figure is the panels, their spacing, the
     ``title`` band (see :func:`banded_grid`) and ``margins_in``. The panels are
-    named ``"{i}_{j}"``. Returns the Figure.
+    named ``"{i}_{j}"``. ``letters`` is a sequence of the panels' letters, row by
+    row, and ``letter_style`` places and styles them (see :func:`cell`). Returns
+    the Figure.
     """
     from idd_figures.lib.helpers.histogram import histogram_bins
     from idd_figures.lib.painters.histogram import histogram_panel
@@ -1110,6 +1214,7 @@ def pair_grid(
     dots = {"s_default": 6, "alpha": 0.5, **(scatter_kwargs or {})}
     binning = {"bins": 20, **(bins_kwargs or {})}
     bars = dict(histogram_kwargs or {})
+    lettered = iter(_panel_letters(letters, n * n))
     cells = []
     for i, y_name in enumerate(names):
         y_anchor = f"{i}_{1 if i == 0 else 0}"  # the row's first scatter
@@ -1122,7 +1227,15 @@ def pair_grid(
                 content = paint(scatter_panel, data, x=x_name, y=y_name, **dots)
                 sharey = None if name == y_anchor else y_anchor
             cells.append(
-                cell((i, j), content, name=name, sharex=None if i == 0 else f"0_{j}", sharey=sharey)
+                cell(
+                    (i, j),
+                    content,
+                    name=name,
+                    sharex=None if i == 0 else f"0_{j}",
+                    sharey=sharey,
+                    letter=next(lettered),
+                    letter_style=letter_style,
+                )
             )
     fig = banded_grid(
         grid((n, n), cells, wspace=wspace, hspace=hspace),

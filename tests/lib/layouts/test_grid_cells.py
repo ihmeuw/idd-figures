@@ -10,12 +10,14 @@ from idd_figures.lib.layouts.grids import (
     AxesCall,
     OnAxes,
     axes_call,
+    blank,
     cell,
     facet_grid,
     grid,
     label,
     on_axes,
     paint,
+    pair_grid,
     panel_grid,
 )
 
@@ -152,6 +154,41 @@ def test_on_axes_rows_are_computed_on_the_finished_axes():
     plt.close(fig)
 
 
+def test_the_figure_keeps_what_a_named_cells_helpers_computed():
+    handed = []
+
+    def helper(ax, df, *, scale):
+        return df.assign(y=df["y"] * scale)
+
+    def remember(ax, df, *, color="k"):
+        handed.append(df)
+        _dots(ax, df, color=color)
+
+    spec = grid(
+        (1, 3),
+        [
+            cell(
+                (0, 0),
+                [
+                    paint(remember, on_axes(helper, _rows(), scale=10)),
+                    paint(_dots, _rows()),  # rows given as they are: nothing computed
+                    paint(remember, on_axes(helper, _rows(), scale=2)),
+                ],
+                name="two",
+            ),
+            cell((0, 1), paint(_dots, _rows()), name="none"),
+            cell((0, 2), paint(_dots, on_axes(helper, _rows(), scale=3))),  # no name
+        ],
+    )
+    fig = panel_grid(spec, figsize=(9, 3))
+    assert set(fig.rows_by_name) == {"two"}
+    first, second = fig.rows_by_name["two"]
+    assert first is handed[0] and second is handed[1]  # the rows the painters were handed
+    assert first["y"].tolist() == [10.0, 40.0, 90.0, 160.0]
+    assert second["y"].tolist() == [2.0, 8.0, 18.0, 32.0]
+    plt.close(fig)
+
+
 def test_what_a_paint_asks_of_its_cell_comes_before_the_callers_values():
     content = paint(_dots, _rows())
     content.axes = [axes_call("set_xlim", 0, 1), axes_call("set_facecolor", "0.9")]
@@ -249,3 +286,75 @@ def test_an_open_limit_on_a_shared_axis_follows_every_panel():
     assert low == 0
     assert high > 16  # the second panel's rows, painted after the first cell
     plt.close(fig)
+
+
+def test_a_cell_draws_its_letter_once_its_painters_have_run():
+    seen = {}
+
+    def watching(ax, df):
+        seen["texts"] = len(ax.texts)
+        _dots(ax, df)
+
+    fig, ax = _one(paint(watching, _rows()), letter="a")
+    assert seen["texts"] == 0  # the painter runs first
+    (letter,) = ax.texts
+    assert (letter.get_text(), letter.get_position()) == ("a", (0.02, 0.98))
+    assert letter.get_transform() == ax.transAxes
+    assert (letter.get_fontsize(), letter.get_fontweight()) == (24, "bold")
+    plt.close(fig)
+    style = {"x": -0.08, "y": 1.04, "fontsize": 12, "va": "bottom"}
+    fig, ax = _one(paint(_dots, _rows()), letter="b", letter_style=style, title="a title")
+    (letter,) = ax.texts
+    assert letter.get_position() == (-0.08, 1.04)  # outside the Axes' upper left corner
+    assert (letter.get_fontsize(), letter.get_va()) == (12, "bottom")
+    assert ax.get_title() == "a title"
+    plt.close(fig)
+    fig, ax = _one(paint(_dots, _rows()))
+    assert not ax.texts  # no letter unless one is given
+    plt.close(fig)
+
+
+def test_a_letter_goes_on_any_cell_with_an_axes_and_on_no_other():
+    spec = grid((1, 1), [cell((0, 0), label("a heading"), name="p", letter="c")])
+    fig = panel_grid(spec, figsize=(3, 1))
+    assert [t.get_text() for t in fig.axes_by_name["p"].texts] == ["a heading", "c"]
+    plt.close(fig)
+    inner = grid((1, 1), [cell((0, 0), paint(_dots, _rows()))])
+    for content in (inner, blank()):
+        with pytest.raises(ValueError, match="letter= is drawn on the cell's Axes"):
+            cell((0, 0), content, letter="a")
+
+
+def test_facet_grid_letters_its_panels_in_order():
+    def letters_of(fig):
+        return {name: [t.get_text() for t in ax.texts] for name, ax in fig.axes_by_name.items()}
+
+    fig = facet_grid(_rows(), _dots, col="g", letters="ab", letter_style={"fontsize": 10})
+    assert letters_of(fig) == {"0_0": ["a"], "0_1": ["b"]}
+    assert fig.axes_by_name["0_1"].texts[0].get_fontsize() == 10
+    plt.close(fig)
+    fig = facet_grid(_rows(), _dots, col="g", letters=["A", "B", "C"])  # the rest is unused
+    assert letters_of(fig) == {"0_0": ["A"], "0_1": ["B"]}
+    plt.close(fig)
+    fig = facet_grid(_rows(), _dots, col="g", letters=lambda info: info["g"].upper())
+    assert letters_of(fig) == {"0_0": ["A"], "0_1": ["B"]}
+    plt.close(fig)
+    fig = facet_grid(_rows(), _dots, col="g")
+    assert letters_of(fig) == {"0_0": [], "0_1": []}
+    plt.close(fig)
+    with pytest.raises(ValueError, match="letters has 1 items for 2 panels"):
+        facet_grid(_rows(), _dots, col="g", letters="a")
+    plt.close("all")
+
+
+def test_pair_grid_letters_its_panels_row_by_row():
+    fig = pair_grid(_rows(), columns=["x", "y"], letters="abcd", letter_style={"fontsize": 9})
+    found = {name: [t.get_text() for t in ax.texts] for name, ax in fig.axes_by_name.items()}
+    assert found == {"0_0": ["a"], "0_1": ["b"], "1_0": ["c"], "1_1": ["d"]}
+    assert fig.axes_by_name["1_1"].texts[0].get_fontsize() == 9
+    plt.close(fig)
+    with pytest.raises(TypeError, match="letters is a sequence here"):
+        pair_grid(_rows(), columns=["x", "y"], letters=lambda info: "a")
+    with pytest.raises(ValueError, match="letters has 3 items for 4 panels"):
+        pair_grid(_rows(), columns=["x", "y"], letters="abc")
+    plt.close("all")

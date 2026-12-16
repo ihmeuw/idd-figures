@@ -879,3 +879,138 @@ def test_the_map_layouts_cut_the_disputed_lines_to_the_extent_before_the_painter
     assert len(lines) == 2  # the caller's frame is not changed
     preview = map_cell(extent=(0, 6, 0, 4), disputed_gdf=lines, preview=True)
     assert preview.kwargs["disputed_gdf"] is lines  # not drawn in a preview, so not cut
+
+
+def _legend_entries():
+    from matplotlib.patches import Patch
+
+    return [Patch(facecolor="lightgrey", edgecolor="0.3")], ["Not estimated"]
+
+
+def test_a_map_panel_takes_further_painter_calls_on_its_axes():
+    from idd_figures.lib.geo_fixture import SYNTHETIC_EXTENT, make_synthetic_continents
+    from idd_figures.lib.layouts.grids import paint
+    from idd_figures.lib.painters.annotations import axes_legend
+    from idd_figures.lib.painters.maps import outline_painter
+
+    gdf = make_synthetic_continents()
+    cmap, norm, _ = binned_colormap([0, 50, 100])
+    handles, labels = _legend_entries()
+    look = {"extent": SYNTHETIC_EXTENT, "cmap": cmap, "norm": norm, "ocean": False}
+    look.update(gdf=gdf, value_col="value", boundary_gdf=gdf, legend_h=0)
+    plain = map_panel(**look)
+    more = map_panel(
+        **look,
+        paints=[
+            paint(outline_painter, gdf, color="white", zorder=2.5),
+            paint(axes_legend, None, loc="lower left", handles=handles, labels=labels),
+        ],
+    )
+    before, after = plain.axes_by_name["map"], more.axes_by_name["map"]
+    assert before.get_legend() is None
+    assert [t.get_text() for t in after.get_legend().get_texts()] == ["Not estimated"]
+    assert len(after.collections) == len(before.collections) + 1
+    # run after the map's own layers, and drawn at the level its painter was given
+    assert [c.get_zorder() for c in after.collections] == [2, 3, 2.5]
+    assert plain.get_size_inches().tolist() == more.get_size_inches().tolist()
+    preview = map_panel(
+        **look,
+        draw_data=False,
+        paints=[paint(axes_legend, None, loc="lower left", handles=handles, labels=labels)],
+    )
+    assert preview.axes_by_name["map"].get_legend() is not None  # run in a preview too
+    assert preview._idd_preview is True
+    for fig in (plain, more, preview):
+        plt.close(fig)
+
+
+def test_map_cell_with_paints_is_the_list_a_caller_can_write():
+    import numpy as np
+
+    from idd_figures.lib.geo_fixture import make_synthetic_continents
+    from idd_figures.lib.layouts.grids import Paint, cell, grid, paint, panel_grid
+    from idd_figures.lib.layouts.maps import map_cell
+    from idd_figures.lib.painters.annotations import axes_legend
+    from idd_figures.lib.painters.maps import map_cell_painter
+
+    polygons = make_synthetic_continents()
+    cmap, norm, _ = binned_colormap([0, 25, 50, 75, 100])
+    handles, labels = _legend_entries()
+    options = {"extent": (0, 6, 0, 4), "cmap": cmap, "norm": norm, "ocean": "fill"}
+
+    def box():
+        return paint(axes_legend, None, loc="lower left", handles=handles, labels=labels)
+
+    given = map_cell(polygons, "value", paints=[box()], **options)
+    assert [type(item) for item in given] == [Paint, Paint]
+    assert given[0].painter is map_cell_painter
+    assert isinstance(map_cell(polygons, "value", **options), Paint)  # alone, as before
+    written = [map_cell(polygons, "value", **options), box()]
+    figures = [
+        panel_grid(grid((1, 1), [cell((0, 0), content, name="map")]), figsize=(6, 3))
+        for content in (given, written)
+    ]
+    assert figures[0].axes_by_name["map"].get_legend() is not None
+    assert np.array_equal(_pixels(figures[0]), _pixels(figures[1]))
+    for fig in figures:
+        plt.close(fig)
+    with pytest.raises(
+        TypeError, match=r"paints is a list of paint\(\.\.\.\) calls; got \['dict'\]"
+    ):
+        map_cell(polygons, "value", paints=[{"painter": axes_legend}], **options)
+
+
+def test_map_facet_gives_a_panel_its_paints_and_cascades_a_layers_level():
+    from idd_figures.lib.geo_fixture import SYNTHETIC_EXTENT, make_synthetic_continents
+    from idd_figures.lib.layouts.grids import paint
+    from idd_figures.lib.layouts.maps import map_facet
+    from idd_figures.lib.painters.annotations import axes_legend
+
+    gdf = make_synthetic_continents()
+    cmap, norm, _ = binned_colormap([0, 50, 100])
+    handles, labels = _legend_entries()
+    p = {"gdf": gdf, "value_col": "value", "cmap": cmap, "norm": norm}
+    p.update(admin1_gdf=gdf, boundary_gdf=gdf)
+    box = paint(axes_legend, None, loc="lower left", handles=handles, labels=labels)
+    fig = map_facet(
+        [
+            {
+                "panels": [
+                    dict(p, paints=[box], panel_letter="a"),
+                    dict(p, admin1_style={"zorder": 1}, poly_style={"antialiased": False}),
+                ],
+                "extent": SYNTHETIC_EXTENT,
+                "cbar": None,
+            }
+        ],
+        fig_width=10,
+        admin1_style={"zorder": 2.5, "color": "white"},
+    )
+    first, second = fig.axes_by_name["map:r0c0"], fig.axes_by_name["map:r0c1"]
+    assert first.get_legend() is not None
+    assert second.get_legend() is None
+    # admin 1 outlines, fill, boundary: the figure's level, then the panel's own
+    assert [c.get_zorder() for c in first.collections] == [2.5, 2, 3]
+    assert [c.get_zorder() for c in second.collections] == [1, 2, 3]
+    assert list(first.collections[1].get_antialiased()) == [True]
+    assert list(second.collections[1].get_antialiased()) == [False]
+    assert [t.get_text() for t in first.texts] == ["a"]
+    plt.close(fig)
+
+
+def test_a_map_cells_letter_is_the_cells_or_the_maps_and_drawn_the_same():
+    import numpy as np
+
+    from idd_figures.lib.geo_fixture import make_synthetic_continents
+    from idd_figures.lib.layouts.grids import cell, grid, panel_grid
+    from idd_figures.lib.layouts.maps import map_cell
+
+    polygons = make_synthetic_continents()
+    cmap, norm, _ = binned_colormap([0, 25, 50, 75, 100])
+    options = {"extent": (0, 6, 0, 4), "cmap": cmap, "norm": norm, "ocean": "fill"}
+    of_the_map = cell((0, 0), map_cell(polygons, "value", panel_letter="A", **options))
+    of_the_cell = cell((0, 0), map_cell(polygons, "value", **options), letter="A")
+    figures = [panel_grid(grid((1, 1), [c]), figsize=(6, 3)) for c in (of_the_map, of_the_cell)]
+    assert np.array_equal(_pixels(figures[0]), _pixels(figures[1]))
+    for fig in figures:
+        plt.close(fig)

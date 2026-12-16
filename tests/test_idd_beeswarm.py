@@ -240,6 +240,36 @@ class TestFullPainter:
         )
         plt.close("all")
 
+    def test_idd_beeswarm_places_for_and_draws_the_outline_width_it_is_given(self, data):
+        from matplotlib.collections import PathCollection
+
+        _, y = data
+        df = pd.DataFrame({"value": y, "group": "toy"})
+        drawn = {}
+        for width in (SCATTER_LW, 0.5):
+            idd_beeswarm(
+                df,
+                x_var="group",
+                y_var="value",
+                color_var="group",
+                color_dict={"toy": "#1f6f8b"},
+                fig_size=(8, 2.8),
+                margin=1.4,
+                gap_fraction=GAP,
+                orient="h",
+                one_sided=True,
+                s_min=40,
+                s_max=40,
+                linewidth=width,
+            )
+            (dots,) = [c for c in plt.gca().collections if isinstance(c, PathCollection)]
+            assert dots.get_linewidths().tolist() == [width]  # drawn with the same stroke
+            assert np.allclose(dots.get_sizes(), 40.0)  # the one size asked for
+            drawn[width] = np.ptp(dots.get_offsets()[:, 1])  # how far the swarm reaches
+            plt.close("all")
+        # dots of one size with a thinner stroke are smaller marks: they pack closer
+        assert drawn[0.5] < drawn[SCATTER_LW]
+
     def test_kwarg_validation(self, data):
         _, y = data
         df = pd.DataFrame({"value": y, "group": "toy"})
@@ -265,6 +295,16 @@ class TestWrapperHelpers:
             d = visual_diameter_px(s, 100.0, GAP)
             assert np.isclose(marker_size_from_diameter_px(d, 100.0, GAP), s)
         assert marker_size_from_diameter_px(0.1, 100.0, GAP) == 0.0
+
+    def test_the_diameter_counts_the_stroke_it_is_given(self):
+        from idd_figures.idd_beeswarm import marker_size_from_diameter_px, visual_diameter_px
+
+        assert visual_diameter_px(100.0, 72.0) == 10.0 + SCATTER_LW  # the default stroke
+        assert visual_diameter_px(100.0, 72.0, linewidth=0.5) == 10.5
+        assert visual_diameter_px(100.0, 72.0, linewidth=0.0) == 10.0  # no outline
+        for width in (0.0, 0.5, 3.0):
+            d = visual_diameter_px(70.0, 100.0, GAP, linewidth=width)
+            assert np.isclose(marker_size_from_diameter_px(d, 100.0, GAP, linewidth=width), 70.0)
 
     def test_px_per_unit_orient(self, fig_ax):
         from idd_figures.idd_beeswarm import _px_per_unit

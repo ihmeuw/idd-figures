@@ -14,8 +14,10 @@ painters.
   against the mean cell and for a fixed-aspect panel's height following from its width.
 - **The cell works in a fixed order:** the scale, what the content asks for, the values
   the caller passed (limits, ticks, labels, grid), then each painter in turn. A painter's
-  data is computed on the Axes first when it is given as `on_axes(helper, ...)`. The
-  caller chooses the values and names the painters; it does not hold the Axes.
+  data is computed on the Axes first when it is given as `on_axes(helper, ...)`; a named
+  cell keeps what its helpers returned in `fig.rows_by_name`. The cell's title and its
+  letter (`letter=`, on any cell with an Axes) are put on last. The caller chooses the
+  values and names the painters; it does not hold the Axes.
 - **A map's aspect is set explicitly,** and a guard raises when the margins or the row
   spacing would break the derived box.
 
@@ -28,7 +30,8 @@ painters.
   label, legend or colour bar.
 - `geometry.py`: the solvers named above.
 - `maps.py`: map layouts (`map_cell`, `map_panel`, `map_facet`). Importing it imports the
-  geo stack; the rest of the library does not.
+  geo stack; the rest of the library does not. A map panel takes further painter calls
+  (`paints=`), and each of its layers is drawn at the `zorder` its style dict gives.
 - `composition.py`: the ternary layout (mpltern).
 - `anatomy.py`: an overlay that boxes a figure's panels, labels, title, ticks and margins,
   for checking a layout.

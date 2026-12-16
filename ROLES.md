@@ -57,6 +57,10 @@ What follows for the values a painter is handed:
   with it.
 - A check that needs arithmetic is the helper's: whether an arrow's shares are on the
   Axes' scale is seen to by `arrow_steps`, which scales them.
+- A place given in fractions is passed on as it is, because matplotlib has those
+  coordinates (ruling of 2026-12-16): a panel's letter at `(x, y)` in fractions of the Axes
+  (`panel_letter`), the text of a shaded region at fractions of its rectangle
+  (`shaded_region(anchor=(0.5, 0.1))`). The painter computes no data position from them.
 
 The `plot_*` figure functions that live in the painter modules (`plot_lines`,
 `plot_range_bars`, `plot_trajectory`, `plot_scatter`) are callers: they run the helpers.
@@ -146,6 +150,7 @@ row's height from its extent, a figure's size from its panels) is the layout's o
 | `grid` | `True`, `False`, or a dict of `Axes.grid` arguments |
 | `axes` | a list of `axes_call(method, *args, **kwargs)` for anything else the Axes can be told: `axes_call("invert_yaxis")`, `axes_call("margins", x=0)`, `axes_call("xaxis.set_major_formatter", formatter)` |
 | `title`, `title_kwargs`, `projection`, `sharex`, `sharey`, `name` | the Axes' own |
+| `letter`, `letter_style` | the panel's letter (the "a" of Figure 1a), for any cell with an Axes, and the arguments of `annotations.panel_letter` that place and style it: `x` and `y` in fractions of the Axes ((0.02, 0.98) unless given), `fontsize`, `ha`, `va`, other text options |
 
 `content` is `paint(painter, rows, **options)`, a list of them, a nested grid, or a
 `label` / `legend` / `colorbar` / `blank` slot.
@@ -158,9 +163,12 @@ What the cell does, in order:
 3. Puts the caller's values on the Axes.
 4. Runs each painter in turn. Rows given as `on_axes(helper, rows, ...)` are computed by
    `helper(ax, rows, ...)` just before their painter, when the limits and the size of the
-   Axes are final.
+   Axes are final. A cell with a `name` keeps them: `fig.rows_by_name[name]` is the list of
+   what the cell's helpers returned, in the order of its painter calls (a beeswarm's dots
+   as they were placed are `fig.rows_by_name[name][0]`).
+5. Puts on the title and, when the cell has one, its letter (`annotations.panel_letter`).
 
-Nothing is set on the Axes after its painters have run.
+Nothing else is set on the Axes after its painters have run.
 
 Some content needs something of its cell. A bin legend needs an Axes with the frame and
 ticks off, which the caller gives as a value, with the helper and the painter named:
@@ -190,6 +198,17 @@ the calls attached, and cuts a `disputed_gdf` to the extent
 (`helpers.maps.clip_to_extent`), which a caller writing the cell out does itself.
 `map_panel` and `map_facet` build their cells with it.
 
+A map's Axes takes further painter calls like any other: `map_cell(..., paints=[paint(...),
+...])`, `map_panel(paints=[...])` and a `map_facet` panel's `"paints"` run them in order
+after the map's own layers (a legend inside the map with `axes_legend`, another outline
+layer with `outline_painter`). A caller writing its own grid can also put them in the
+cell's list: `cell(at, [map_cell(...), paint(...)])`.
+
+Each layer of a map is drawn at a level (`zorder`) that is the `zorder` key of its style
+dict: `admin1_style={"zorder": 2.5}` puts the admin 1 outlines over the fill (2) and under
+the boundary (3). The module docstring of `painters.maps` lists the levels a map has when
+no style gives one.
+
 A limit with one end given (`ylim=(0, None)`, `ylim={"bottom": 0}`) leaves the other end to
 the data, which is known once the painters have run. The cell sets such a limit after
 every painter of the figure; a painter, and rows computed with `on_axes`, do not find it
@@ -198,7 +217,9 @@ set.
 `facet_grid` takes the same values for every panel (`xlim=`, `ylim=`, `xticks=`, `yticks=`,
 `grid=`, `axes=`, `xscale=`, `yscale=`), each a value or a function of the panel. Its
 `painter` is one painter or a list of layers `(painter, options)` /
-`(painter, options, data)`.
+`(painter, options, data)`. Its `letters=` gives the panels their letters, in the panels'
+order (`"abcd"`), or as a function of the panel; `pair_grid` takes `letters=` too, and a
+map panel has `panel_letter`.
 
 ## Painters
 
@@ -229,13 +250,13 @@ Modules are under `idd_figures.lib.painters`.
 | `pies.pies_panel` | each wedge's two angles, its sweep and its size in points squared | `helpers.pies.pie_wedges` (caller) | one row per wedge: the pie's position, the wedge's part, `start`, `end`, `sweep`, `wedge_s`; for a ring, `full_s` | limits that hold the pies (their extent in points is not part of the data limits) |
 | `heatmap.heatmap_panel` | each cell's four edges and its centre; the tone of a text written on a cell | `helpers.heatmap.heatmap_cells`, `helpers.heatmap.text_tones` (caller); `helpers.ticks.category_ticks` for the names (caller) | one row per cell: `left`, `right`, `bottom`, `top`, its value; for a text, its centre and optionally the text's color | none |
 | `bars.bars_panel` | each bar's position, start and width | `helpers.bars.bar_positions` (caller); `helpers.ticks.category_ticks` for the names (caller) | one row per bar: value, position, start, width; optionally series and the two ends of an interval | none |
-| `bars.range_bars_panel` | the statistics (the caller's own); each bar's position beside its group's tick and the two ends of its mean tick; the noise on the unit dots | `helpers.bars.range_bar_positions`, `helpers.bars.range_dot_positions` (caller); `helpers.ticks.category_ticks` for the names (caller) | one row per group and pair value: position, `tick_left`, `tick_right`, lo, hi, med, mean; optionally the unit values, with their positions, in a second frame | none |
+| `bars.range_bars_panel` | the statistics (the caller's own); each bar's position beside its group's tick and the two ends of its mean tick; the noise on the unit dots | `helpers.bars.range_bar_positions`, `helpers.bars.range_dot_positions` (caller); `helpers.ticks.category_ticks` for the names (caller) | one row per group and pair value (`years` is a pair, or one value for one bar per group): position, `tick_left`, `tick_right`, lo, hi, mean, and the column the diamond marks (`diamond_col`, `med` unless given; None for no diamond); optionally the unit values, with their positions, in a second frame | none |
 | `areas.areas_panel` | where each band starts and ends | `helpers.areas.stack_bands` (caller) | one row per series and x: bottom, top | none |
 | `composition.composition_panel` | none | | one row per point: three shares and a value to color by | a ternary Axes (`projection="ternary"`); the corners' names are the cell's `axes=layouts.composition.corner_labels(top, left, right)` |
 | `composition.composition_arrows_panel` | both ends of each arrow on the Axes' scale, and the step from its tail to its head | `helpers.composition.arrow_steps` (caller) | one row per arrow: three shares at the tail, summing to the Axes' `ternary_sum`, and the three parts of the step | a ternary Axes |
-| `maps.map_cell_painter` and the four it calls (`basemap_painter`, `choropleth_painter`, `raster_painter`, `disputed_boundary_painter`) | the classes of a binned map: each value's bin, the bins' colors and labels; the disputed lines cut to the extent | `bins.clip_to_bins`, `bins.map_bin_labels`, `colors.binned_colormap`, `helpers.maps.clip_to_extent` (caller; `map_cell` runs the last) | prepared GeoDataFrames or a 2-D array | a cartopy GeoAxes with its extent and aspect set (`layouts.maps.map_axes_calls(extent)`; a cell built with `layouts.maps.map_cell` has them) |
+| `maps.map_cell_painter` and the four it calls (`basemap_painter`, `choropleth_painter`, `raster_painter`, and `outline_painter`, which draws every outline layer: the admin 1 lines, the boundary overlay, the disputed lines) | the classes of a binned map: each value's bin, the bins' colors and labels; an outline layer that reaches past the map (the disputed lines) cut to the extent | `bins.clip_to_bins`, `bins.map_bin_labels`, `colors.binned_colormap`, `helpers.maps.clip_to_extent` (caller; `map_cell` runs the last) | prepared GeoDataFrames or a 2-D array | a cartopy GeoAxes with its extent and aspect set (`layouts.maps.map_axes_calls(extent)`; a cell built with `layouts.maps.map_cell` has them) |
 | `legend.bin_legend_panel` | the bins' colors and labels; each swatch's rectangle and its label's place | `colors.binned_colormap`, `bins.map_bin_labels`, `helpers.legend.bin_swatches` (caller) | one row per swatch: left, bottom, width, height, color; optionally label, label_x, label_y | an Axes of its own with the frame and ticks off (the cell's `axes=[axes_call("axis", "off")]`; `layouts.grids.bin_legend_cell` attaches it) |
-| `annotations.reference_lines`, `shaded_region`, `interval_bars`, `point_labels`, `corner_text`, `axes_legend` | none: the positions, texts, marker sizes (`cap_s`) and shifts in points (`offset`) are the caller's values. For `point_labels` on a ternary Axes: where each point falls on the page | `helpers.beeswarm.beeswarm_margins` for a beeswarm's fitting lines (caller); `helpers.composition.ternary_xy` (cell) | values, or one row per mark | none |
+| `annotations.reference_lines`, `shaded_region`, `interval_bars`, `point_labels`, `corner_text`, `panel_letter`, `axes_legend` | none: the positions, texts, marker sizes (`cap_s`), shifts in points (`offset`) and fractions (a letter's place on the Axes, a shade's text on its rectangle) are the caller's values. For `point_labels` on a ternary Axes: where each point falls on the page | `helpers.beeswarm.beeswarm_margins` for a beeswarm's fitting lines (caller); `helpers.composition.ternary_xy` (cell) | values, or one row per mark | none |
 
 No painter orders the rows it is given: a line or a path joins its points in the order of
 the rows.
@@ -263,11 +284,11 @@ formats, legend handles), described in their own docstrings.
 | `helpers.pies.pie_wedges` | turns each pie's values into angles and sizes | one row per wedge; position, part, angle and radius columns; the full radius in points | the rows with `start`, `sweep`, `end`, `size` (the share of the full radius), `wedge_s`, `full_s` (marker sizes) | caller |
 | `helpers.scatter.jitter` | adds seeded uniform noise to columns | rows; `{column: half-width}`; seed | the rows with those columns moved | caller |
 | `helpers.ticks.category_ticks` | pairs positions 0, 1, 2, ... with category names | the names in drawing order; `reverse`; text options | a dict for a cell's `xticks=` / `yticks=` | caller |
-| `helpers.beeswarm.beeswarm_limits` | the limits a beeswarm is placed in | rows; category and value columns; stretch, margin, orientation | `{"xlim": ..., "ylim": ...}` | caller |
-| `helpers.beeswarm.beeswarm_positions` | places a beeswarm's dots without overlap and finds their size | the Axes with its limits set; rows; category and value columns; engine options | the rows with `swarm_x`, `swarm_y`, `swarm_size` | layout (cell), with `on_axes` |
+| `helpers.beeswarm.beeswarm_limits` | the limits a beeswarm is placed in | rows; value column, and the category column (None for one swarm); stretch, margin, orientation | `{"xlim": ..., "ylim": ...}` | caller |
+| `helpers.beeswarm.beeswarm_positions` | places a beeswarm's dots without overlap and finds their size | the Axes with its limits set; rows; value column, and the category column (None for one swarm); `linewidth`, the width in points of the outline the dots are drawn with; engine options | the rows with `swarm_x`, `swarm_y`, `swarm_size`, `swarm_move` (how far the dot sits from its value, along the value axis) and `swarm_linewidth` | layout (cell), with `on_axes` |
 | `helpers.beeswarm.beeswarm_margins` | the positions of the lines the dots are fitted to | rows; category column; margin | `{"centres": [...], "margins": [...]}` | caller |
 | `helpers.bars.bar_positions` | places each bar of a bar chart in its category's slot, stacked or side by side | one row per bar: category, value; optionally series, a base, the two ends of an interval; the orders, `width`, `offset`, `by` | the rows that are drawn, in drawing order, with `position`, `start`, `width` (and `interval_lo`, `interval_hi`) | caller |
-| `helpers.bars.range_bar_positions` | places each range bar beside its group's tick | one row per group and pair value; the pair values, the group order, the bar width | the rows listed, in drawing order, with `position`, `tick_left`, `tick_right` | caller |
+| `helpers.bars.range_bar_positions` | places each range bar beside its group's tick, or on it when there is one bar per group | one row per group and pair value; the pair values (or one value), the group order, the bar width | the rows listed, in drawing order, with `position`, `tick_left`, `tick_right` | caller |
 | `helpers.bars.range_dot_positions` | the same positions for the unit values, with seeded uniform noise | one row per unit value; the same arguments, `spread`, `seed` | the rows listed, with `position` | caller |
 | `helpers.areas.stack_bands` | stacks the series of an area chart at each x | one row per series and x: a height of zero or more; `hue_order`, `by` | the rows in drawing order, with `bottom`, `top` | caller |
 | `helpers.order.sort_within` | sorts rows by one or more columns inside each group; the groups stay where they first appear | rows; the columns to sort by; the columns that name the group | the rows, reordered | caller |

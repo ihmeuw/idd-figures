@@ -136,21 +136,29 @@ def map_axes_calls(extent, *, ocean=True, ocean_style=None):
     return calls
 
 
-def _map_content(painter_kwargs, *, projection=None, preview=False):
+def _map_content(painter_kwargs, *, projection=None, preview=False, paints=None):
     """A map as the content of a grid cell: ``map_cell_painter`` with what a map asks of
     its cell. The grid makes the Axes with the projection (PlateCarree when None), sets
     the extent, the aspect and an ``ocean="fill"`` background on it before painting
     (:func:`map_axes_calls`) and marks the Figure when ``preview``. A ``disputed_gdf``
     is cut to the extent here (:func:`idd_figures.lib.helpers.maps.clip_to_extent`):
     the painter draws the lines it is given. The one place these are done:
-    ``map_cell``, ``map_panel`` and ``map_facet`` all build their map cells here."""
+    ``map_cell``, ``map_panel`` and ``map_facet`` all build their map cells here.
+
+    ``paints`` is further ``paint(...)`` calls for the same Axes: the content is then
+    the list of the map's call and those, which the cell paints in that order."""
     disputed = painter_kwargs.get("disputed_gdf")
     if disputed is not None and painter_kwargs.get("draw_data", True):
         painter_kwargs = {
             **painter_kwargs,
             "disputed_gdf": clip_to_extent(disputed, painter_kwargs["extent"]),
         }
-    return Paint(
+    further = list(paints or ())
+    strangers = [type(item).__name__ for item in further if not isinstance(item, Paint)]
+    if strangers:
+        msg = f"paints is a list of paint(...) calls; got {strangers}"
+        raise TypeError(msg)
+    the_map = Paint(
         map_cell_painter,
         None,
         painter_kwargs,
@@ -162,6 +170,7 @@ def _map_content(painter_kwargs, *, projection=None, preview=False):
             ocean_style=painter_kwargs.get("ocean_style"),
         ),
     )
+    return [the_map, *further] if further else the_map
 
 
 def _default_extent(gdf, options):
@@ -187,6 +196,7 @@ def map_cell(
     lakes=False,
     coastlines=False,
     borders=False,
+    paints=None,
     **options,
 ):
     """A map as the content of a cell of any grid (``grid``, ``inch_grid``, ``banded_grid``).
@@ -210,6 +220,16 @@ def map_cell(
     the figure is drawn. The colour bar is a cell of its own (``colorbar`` on the
     same ``norm``).
 
+    ``paints`` is a list of further ``paint(...)`` calls on the map's Axes, run in
+    order after the map's own layers: another outline layer
+    (``paint(outline_painter, gdf, zorder=2.5)``), a legend inside the map
+    (``paint(axes_legend, None, loc="lower left", handles=..., labels=...)``),
+    marks at places. Each mark is drawn at the level its painter is given
+    (``zorder``), whatever the order of the calls; they are run in a preview
+    too. With ``paints`` the content is a list (the map's call, then those),
+    which is also what a caller can write: ``cell(at, [map_cell(...),
+    paint(...)])``.
+
     ``preview=True`` is the fast pass for working on a layout: the data and the
     Natural Earth layers are not drawn (an ``ocean="fill"`` background is), and the
     Figure is marked so that ``io.save_figure`` names the file ``*_preview``.
@@ -232,6 +252,7 @@ def map_cell(
         },
         projection=projection,
         preview=preview,
+        paints=paints,
     )
 
 
@@ -310,6 +331,7 @@ def map_panel(
     use_colorbar=False,
     mappable=None,
     draw_data=True,
+    paints=None,
 ):
     """Assemble a single map figure and return it.
 
@@ -322,11 +344,19 @@ def map_panel(
     the map row's height follows ``fig_width * (lat-span / lon-span)`` so the map is
     undistorted. The caller saves (see ``io.save_figure``).
 
+    ``paints`` is a list of further ``paint(...)`` calls on the map's Axes, run in
+    order after the map's own layers (see ``map_cell``): a legend or a "not
+    estimated" box inside the map (``paint(axes_legend, None, loc="lower left",
+    handles=..., labels=...)``), another outline layer (``paint(outline_painter,
+    gdf, zorder=2.5)``).
+
     Style dicts (same vocabulary/cascade as ``map_facet``, DECISIONS 2026-08-04):
     the map-cell concerns (``ocean_style``, ``backdrop_style``, ``coastline_style``,
     ``border_style``, ``admin1_style``, ``boundary_style``, ``poly_style``,
     ``disputed_style``, ``letter_style``, ``missing_style``) flow to
-    ``map_cell_painter``;
+    ``map_cell_painter``, which lists each one's keys; a layer's ``zorder`` key
+    is the level it is drawn at (``admin1_style={"zorder": 2.5}``: the admin 1
+    outlines over the fill and under the boundary);
     ``title_style``/``subtitle_style``/``legend_title_style`` are text kwargs that
     win over the matching ``*_fontsize``; ``bar_style`` carries any
     ``bin_legend_cell`` knob and wins over ``legend_fontsize``."""
@@ -368,6 +398,7 @@ def map_panel(
             "missing_style": missing_style,
         },
         preview=not draw_data,
+        paints=paints,
     )
 
     have_legend = colors is not None or mappable is not None
@@ -619,6 +650,7 @@ def map_facet(
                      "lakes"/"coastlines"/"borders": bool, # NE features (skipped in preview)
                      "masked_color": ..., "disputed_gdf": ..., "admin1_gdf": ...,
                      "panel_letter": ...,
+                     "paints": [paint(...), ...],          # further painter calls (map_cell)
                      "<concern>_style": {...}}, ...],       # any cascading style dict (below)
          "extent": (x0, x1, y0, y1),                       # per row
          "cbar": "shared" | "each" | None,
@@ -634,12 +666,15 @@ def map_facet(
     below), row level, and panel level; merging is KEY-LEVEL, panel wins, and
     unset keys fall through to the painter defaults. Map-cell concerns:
     ``ocean_style`` {color, alpha}, ``backdrop_style`` {color, alpha,
-    edgecolor, linewidth}, ``coastline_style``/``border_style``/
-    ``admin1_style``/``disputed_style`` {color, linewidth, linestyle, alpha},
-    ``boundary_style`` {color, linewidth}, ``poly_style`` {edgecolor,
-    linewidth}, ``missing_style`` {color, hatch, edgecolor, linewidth}
+    edgecolor, linewidth, zorder}, ``coastline_style``/``border_style``/
+    ``admin1_style``/``boundary_style``/``disputed_style`` {color, linewidth,
+    linestyle, alpha, zorder}, ``poly_style`` {edgecolor, linewidth, zorder,
+    antialiased}, ``missing_style`` {color, hatch, edgecolor, linewidth}
     (polygons without a value; its ``color`` wins over a panel's
-    ``missing_color``), ``letter_style`` (text kwargs + x/y). ``title_style`` styles
+    ``missing_color``), ``letter_style`` (text kwargs + x/y). A ``zorder`` key
+    is the level its layer is drawn at (``painters.maps`` lists the levels a
+    map has without one): ``admin1_style={"zorder": 2.5}`` puts the admin 1
+    outlines over the fill and under the boundary. ``title_style`` styles
     PANEL titles (any ``set_title`` kwarg: fontsize, fontweight, pad, ...);
     ``figure_title_style`` styles the figure title band (text kwargs, wins
     over ``title_fontsize``); ``bar_style`` carries any ``bin_legend_cell``
@@ -723,6 +758,7 @@ def map_facet(
                         missing_color=p.get("missing_color"),
                         masked_color=p.get("masked_color"),
                         panel_letter=p.get("panel_letter"),
+                        paints=p.get("paints"),
                         **_cascade_styles(fig_styles, row, p),
                     ),
                     title=p.get("title"),

@@ -148,6 +148,16 @@ def bar_positions(
     return bars
 
 
+def _pair_values(years):
+    """``years`` as a list: the two values of a pair, or the one value of a chart with
+    one bar per group (given alone, or as a list of one)."""
+    values = list(years) if isinstance(years, (list, tuple)) else [years]
+    if len(values) not in (1, 2):
+        msg = f"years is one value or a pair of them, got {years!r}"
+        raise ValueError(msg)
+    return values
+
+
 def range_bar_positions(
     df,
     *,
@@ -162,12 +172,15 @@ def range_bar_positions(
 
     Does: gives the groups the positions 0, 1, 2, ... and puts a group's two
     bars to either side of its position: the bar of the first of ``years`` to
-    the left, the bar of the second to the right.
+    the left, the bar of the second to the right. With one value for ``years``
+    a group has one bar, on its position.
 
     Takes: ``df`` with a group in ``group_col`` and one of the two ``years`` in
     ``pair_col`` (the column that tells a group's two bars apart; years by
     default, any two-level column otherwise): the statistics, one row per group
-    and pair value, or the unit values, many rows per bar. ``group_order`` is
+    and pair value, or the unit values, many rows per bar. ``years`` is a pair
+    ``(first, second)``, or one value (``2023``, or ``(2023,)``) for a chart
+    with one bar per group, which ``pair_offset`` does not move. ``group_order`` is
     the groups' order (their first appearance in ``df`` when None; frames
     placed for one chart are given the same order). ``pair_offset`` is each
     bar's distance from its group's position (None: ``bar_width / 2 + 0.02``).
@@ -184,13 +197,17 @@ def range_bar_positions(
 
     Recommended in: the caller.
     """
+    pair = _pair_values(years)
     order = level_order(df[group_col], group_order)
     group_at = pd.Index(order).get_indexer(df[group_col])
-    pair_at = pd.Index(list(years)).get_indexer(df[pair_col])
+    pair_at = pd.Index(pair).get_indexer(df[pair_col])
     drawn = (group_at >= 0) & (pair_at >= 0)
     group_at, pair_at = group_at[drawn], pair_at[drawn]
     off = bar_width / 2 + 0.02 if pair_offset is None else pair_offset
-    position = np.where(pair_at == 0, group_at - off, group_at + off)
+    if len(pair) == 1:
+        position = group_at.astype("float64")  # one bar per group, on the group's position
+    else:
+        position = np.where(pair_at == 0, group_at - off, group_at + off)
     in_order = np.lexsort((pair_at, group_at))  # stable: by group, then by pair value
     placed = df[drawn].assign(
         position=position,

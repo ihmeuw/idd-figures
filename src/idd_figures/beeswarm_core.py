@@ -1124,8 +1124,17 @@ def find_optimal_size(
     d_max]``. Returns (best_d, result, history): ``result`` is the ``layout``
     tuple at best_d, or None if no diameter in range was valid (then best_d
     is d_min and a RuntimeWarning is issued); ``history`` is a list of dicts
-    with keys iteration, d_test, valid, max_shift_and_radius, error.
+    with keys iteration, d_test, valid, max_shift_and_radius, error, lower_end,
+    one per layout that was run.
     ``shape`` (in layout_kw) may be a shape or a callable ``d -> shape``.
+
+    The search assumes that a smaller diameter fits wherever a larger one does.
+    So when the first diameter tried does not fit, the smallest one is tried
+    next (the history entry with ``lower_end`` True): if it does not fit either,
+    none in the range does, and the search ends there with the warning, after
+    two layouts and not ``max_iterations`` of them. A range that cannot be split
+    any further (``d_min == d_max``: the caller has fixed the size) ends the
+    search too. The layout returned is the one already run at ``best_d``.
     """
     cat = np.asarray(cat, dtype=float)
     val = np.asarray(val, dtype=float)
@@ -1134,8 +1143,21 @@ def find_optimal_size(
     def shape_at(d):  # a stroked mark is not scale-invariant, so allow shape(d)
         return shape_spec(d) if callable(shape_spec) else shape_spec
 
+    def run(d):
+        return layout(
+            cat,
+            val,
+            d * dx_unit,
+            d * dy_unit,
+            gap_fraction=gap_fraction,
+            shape=shape_at(d),
+            **layout_kw,
+        )
+
     lo0, hi0 = d_min, d_max
     best_d = None
+    best_out = None  # the layout at best_d
+    low_out = None  # the layout at lo0, when nothing fits
     history = []
     seq_errors: list[float] = []
     best_error = None
@@ -1144,15 +1166,7 @@ def find_optimal_size(
     while True:
         iteration += 1
         d_test = (d_min + d_max) / 2.0
-        out = layout(
-            cat,
-            val,
-            d_test * dx_unit,
-            d_test * dy_unit,
-            gap_fraction=gap_fraction,
-            shape=shape_at(d_test),
-            **layout_kw,
-        )
+        out = run(d_test)
         extent = None if out is None else out[2]
         if out is None:
             valid = False
@@ -1165,6 +1179,7 @@ def find_optimal_size(
         else:
             valid = True
             best_d = d_test
+            best_out = out
             d_min = d_test
             error = abs(margin - extent)
         if verbose:
@@ -1185,30 +1200,53 @@ def find_optimal_size(
                 "valid": valid,
                 "max_shift_and_radius": extent,
                 "error": error,
+                "lower_end": False,
             }
         )
+        if best_d is None:
+            # Nothing has fitted, which happens on the first iteration only (after it
+            # either this branch has set best_d or the search has ended). Does the
+            # smallest diameter fit? If not, none does (see the docstring).
+            low_out = out if d_test == lo0 else run(lo0)
+            low_extent = None if low_out is None else low_out[2]
+            low_valid = low_extent is not None and low_extent <= margin
+            if d_test != lo0:
+                history.append(
+                    {
+                        "iteration": iteration,
+                        "d_test": lo0,
+                        "valid": low_valid,
+                        "max_shift_and_radius": low_extent,
+                        "error": float("inf") if low_extent is None else abs(margin - low_extent),
+                        "lower_end": True,
+                    }
+                )
+                if verbose:
+                    print(
+                        f"Smallest: d = {lo0:.4g} "
+                        f"{'ok' if low_valid else 'fail'} (extent {low_extent})"
+                    )
+            if not low_valid:
+                break
+            # It fits: the search goes on between it and the diameter that failed,
+            # as it did before. Its error stays out of the stopping rules below.
+            best_d, best_out = lo0, low_out
         if iteration >= max_iterations:
             break
         if valid and error < tol:
             break
         if max_seq_error < tol_seq and iteration > 15:
             break
+        middle = (d_min + d_max) / 2.0
+        if middle in (d_min, d_max):  # the range cannot be split: nothing new to try
+            break
 
     if best_d is None:
         warnings.warn(
             f"no valid layout for any collision diameter in [{lo0:.4g}, {hi0:.4g}]; "
-            f"using the smallest, {d_min:.4g}",
+            f"using the smallest, {lo0:.4g}",
             RuntimeWarning,
             stacklevel=2,
         )
-        best_d = d_min
-    final = layout(
-        cat,
-        val,
-        best_d * dx_unit,
-        best_d * dy_unit,
-        gap_fraction=gap_fraction,
-        shape=shape_at(best_d),
-        **layout_kw,
-    )
-    return best_d, final, history
+        return lo0, low_out, history
+    return best_d, best_out, history

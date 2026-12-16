@@ -157,20 +157,21 @@ def _draw_bar(
     xpos,
     lo,
     hi,
-    med,
     mean,
     tick_left,
     tick_right,
     *,
     edgecolor,
-    med_color,
     lw=7,
     mean_lw=2.0,
-    med_s=28,
+    zorder=2,
+    mean_zorder=3,
 ):
-    ax.plot([xpos, xpos], [lo, hi], color=edgecolor, solid_capstyle="round", lw=lw, zorder=2)
-    ax.hlines(mean, tick_left, tick_right, color=edgecolor, lw=mean_lw, zorder=3)
-    ax.scatter(xpos, med, marker="D", s=med_s, color=med_color, zorder=4)
+    ax.plot([xpos, xpos], [lo, hi], color=edgecolor, solid_capstyle="round", lw=lw, zorder=zorder)
+    ax.hlines(mean, tick_left, tick_right, color=edgecolor, lw=mean_lw, zorder=mean_zorder)
+
+
+_NO_BAR = object()  # the pair value of a bar that a chart with one bar per group lacks
 
 
 def range_bars_panel(
@@ -194,29 +195,47 @@ def range_bars_panel(
     med_s=28,
     dot_s=3,
     dot_alpha=0.15,
+    diamond_col="med",
+    dot_color=None,
+    zorder=2,
+    mean_zorder=3,
+    diamond_zorder=4,
+    dot_zorder=1,
 ):
-    """Draw a pair of range bars per group onto ``ax`` and return ``ax``.
+    """Draw a pair of range bars per group, or one, onto ``ax`` and return ``ax``.
 
     ``stats_df`` has one row per bar, as
     :func:`idd_figures.lib.helpers.bars.range_bar_positions` returns them: the
-    bar's ``position`` on the x-axis, its ``lo``, ``hi``, ``med`` and ``mean``,
+    bar's ``position`` on the x-axis, its ``lo``, ``hi`` and ``mean``,
     the two ends of the tick that marks its mean (the ``mean_tick`` pair of
     columns), and in ``pair_col`` which of the two ``years`` it is (``(start, end)``; the
     column that tells a group's two bars apart, years by default, any two-level
     column otherwise). The bar of the first is grey; the bar of the second takes
     ``colors[row's color_by value]`` (``color_by`` names a column, so the groups
     of one region share a colour). A row of another pair value is not drawn.
+    With one value for ``years`` (``2023``, or ``(2023,)``) a group has one bar,
+    drawn as the second of a pair is.
+
+    A diamond marks the value in ``diamond_col`` on each bar: the median
+    (``"med"``) by default, any other column of ``stats_df`` by its name, and no
+    diamond with None (the frame then needs no such column).
 
     ``values_df`` (optional) holds the detailed units, one row per dot, as
     :func:`idd_figures.lib.helpers.bars.range_dot_positions` returns them: the
     dot's ``position`` and its value in ``value_col``. A dot takes the colour of
-    its bar, which it is matched to by ``group_col`` and ``pair_col``
-    (``group_col`` is needed only for that).
+    its bar, or ``dot_color`` when one is given; it is matched to its bar by
+    ``group_col`` and ``pair_col`` (``group_col`` is needed only for that).
 
     ``bar_lw`` and ``mean_lw`` are
     the line widths of the range and of the mean tick in points, ``med_s`` the
-    median diamond's size, ``dot_s`` / ``dot_alpha`` the unit dots' size and
+    diamond's size, ``dot_s`` / ``dot_alpha`` the unit dots' size and
     opacity.
+
+    The unit dots sit at ``dot_zorder``, the range at ``zorder``, the mean's tick
+    at ``mean_zorder`` and the diamond at ``diamond_zorder`` (1, 2, 3 and 4: each
+    over the one before). Dots over their bar are ``dot_zorder=2.5``, or 5 to put
+    them over the diamond too; a bar raised with ``zorder`` needs its tick and
+    its diamond raised with it.
 
     The painter draws the values and positions as given and sets nothing on the
     Axes. A caller who wants the bars relative to the group's mean divides
@@ -227,7 +246,11 @@ def range_bars_panel(
     cell (``exemplar_range_bars_two_panel`` does all of it).
     """
     colors = colors or {}
-    first, second = years
+    pair = tuple(years) if isinstance(years, (list, tuple)) else (years,)
+    if len(pair) not in (1, 2):
+        msg = f"range_bars_panel: years is one value or a pair of them, got {years!r}"
+        raise ValueError(msg)
+    first, second = pair if len(pair) == 2 else (_NO_BAR, pair[0])
     dots = {}
     if values_df is not None:
         if group_col is None:
@@ -238,8 +261,9 @@ def range_bars_panel(
     absent = [None for _ in range(len(stats_df))]
     groups = stats_df[group_col].tolist() if dots else absent
     tones = stats_df[color_by].tolist() if color_by else absent
-    drawn = stats_df[[position, "lo", "hi", "med", "mean", *mean_tick]].to_numpy(dtype="float64")
-    for k, (at, lo, hi, med, mean, tick_left, tick_right) in enumerate(drawn):
+    marked = absent if diamond_col is None else stats_df[diamond_col].tolist()
+    drawn = stats_df[[position, "lo", "hi", "mean", *mean_tick]].to_numpy(dtype="float64")
+    for k, (at, lo, hi, mean, tick_left, tick_right) in enumerate(drawn):
         if pairs[k] == first:
             edge, med_color = grey, med_light
         elif pairs[k] == second:
@@ -253,26 +277,27 @@ def range_bars_panel(
                 units[position],
                 units[value_col],
                 s=dot_s,
-                color=edge,
+                color=edge if dot_color is None else dot_color,
                 alpha=dot_alpha,
                 edgecolors="none",
-                zorder=1,
+                zorder=dot_zorder,
             )
         _draw_bar(
             ax,
             at,
             lo,
             hi,
-            med,
             mean,
             tick_left,
             tick_right,
             edgecolor=edge,
-            med_color=med_color,
             lw=bar_lw,
             mean_lw=mean_lw,
-            med_s=med_s,
+            zorder=zorder,
+            mean_zorder=mean_zorder,
         )
+        if diamond_col is not None:
+            ax.scatter(at, marked[k], marker="D", s=med_s, color=med_color, zorder=diamond_zorder)
     return ax
 
 
@@ -295,6 +320,8 @@ def plot_range_bars(
 ):
     """A range-bar figure of one panel; returns the Axes.
 
+    ``years`` is a pair of values of ``pair_col`` (two bars per group) or one
+    value (one bar per group).
     As the figure function (a caller) it does what the painter does not: it
     places the bars (:func:`idd_figures.lib.helpers.bars.range_bar_positions`;
     the groups in ``group_order``, their first appearance in ``stats_df`` when

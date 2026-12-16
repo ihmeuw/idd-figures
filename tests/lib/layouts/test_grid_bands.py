@@ -196,6 +196,51 @@ def test_headroom_keeps_an_empty_row_between_the_bands_and_the_body():
     plt.close("all")
 
 
+def test_the_legend_row_goes_under_the_body_with_room_for_the_axis():
+    mappable = ScalarMappable(norm=Normalize(0, 1), cmap="viridis")
+    fig = banded_grid(
+        grid((1, 1), [cell((0, 0), paint(_painted, None), name="body")]),
+        body_size=(4.0, 3.0),
+        title="a title",
+        legend=_HANDLES,
+        colorbar=mappable,
+        legend_at="below",
+        footroom=0.6,
+        margins_in={"left": 1.0, "right": 0.5, "top": 0.25, "bottom": 0.2},
+    )
+    # tall: bottom margin, legend row, room for the axis, body, title row, top margin
+    assert fig.get_size_inches().tolist() == pytest.approx(
+        [6.1, 0.2 + 0.45 + 0.6 + 3.0 + 0.5 + 0.25]
+    )
+    axes = fig.axes_by_name
+    assert _inches(fig, axes["legend"]) == pytest.approx([1.0, 0.2, 4.6, 0.45])
+    assert _inches(fig, axes["body"]) == pytest.approx([1.0, 1.25, 4.0, 3.0])
+    assert _inches(fig, axes["title"]) == pytest.approx([1.0, 4.25, 4.6, 0.5])
+    # the bar stays beside the body
+    assert _inches(fig, axes["colorbar"])[1] == pytest.approx(1.25 + 0.45)
+    assert [t.get_text() for t in axes["legend"].get_legend().get_texts()] == ["one", "two"]
+    with pytest.raises(ValueError, match="legend_at"):
+        banded_grid(paint(_painted, None), body_size=(4.0, 3.0), legend=_HANDLES, legend_at="left")
+    plt.close("all")
+
+
+def test_facet_grid_puts_the_legend_under_the_panels():
+    kw = {"col": "kind", "panel": (3.0, 2.0), "legend": _HANDLES, "titles": True}
+    over = facet_grid(_DF, lines_panel, panel_kwargs=_LINES, **kw)
+    under = facet_grid(_DF, lines_panel, panel_kwargs=_LINES, legend_at="below", footroom=0.5, **kw)
+    top = _inches(over, over.axes_by_name["0_0"])
+    low = _inches(under, under.axes_by_name["0_0"])
+    band = _inches(under, under.axes_by_name["legend"])
+    assert band[1] + band[3] + 0.5 == pytest.approx(low[1])  # legend, room, then the panels
+    assert _inches(over, over.axes_by_name["legend"])[1] > top[1] + top[3]
+    assert low[2:] == pytest.approx([3.0, 2.0])
+    # panel titles need no reserved room when no band is over the panels
+    assert under.get_size_inches()[1] == pytest.approx(over.get_size_inches()[1] - 0.3 + 0.5)
+    with pytest.raises(ValueError, match="footroom"):
+        facet_grid(_DF, lines_panel, panel_kwargs=_LINES, col="kind", footroom=0.5)
+    plt.close("all")
+
+
 # --- legends and colour bars are drawn after the painters -----------------------------------
 
 

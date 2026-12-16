@@ -12,6 +12,7 @@ from idd_figures.lib.painters.annotations import (
     axes_legend,
     corner_text,
     interval_bars,
+    panel_letter,
     point_labels,
     reference_lines,
     shaded_region,
@@ -389,7 +390,7 @@ def test_an_open_shaded_region_needs_an_anchor_for_its_text_and_a_known_one():
     fig, ax = plt.subplots()
     with pytest.raises(ValueError, match="shaded_region: a rectangle with a None side"):
         shaded_region(ax, x=(None, 2), y=(0, 4), text="t")
-    with pytest.raises(ValueError, match="shaded_region: anchor must be one of"):
+    with pytest.raises(ValueError, match=r"shaded_region: anchor must be one of .*'lower center'"):
         shaded_region(ax, x=(0, 2), y=(0, 4), text="t", anchor="middle")
     misspelt = {"colour": "red"}
     with pytest.raises(TypeError, match="colour"):
@@ -400,3 +401,84 @@ def test_an_open_shaded_region_needs_an_anchor_for_its_text_and_a_known_one():
 def test_a_rectangle_off_any_axes_keeps_its_own_box():
     # no Axes, so no view limits to read the open sides from
     assert _SidedRectangle((None, 1.0), (0.0, None)).get_bbox().extents.tolist() == [0, 0, 1, 1]
+
+
+@pytest.mark.parametrize(
+    ("anchor", "point", "inside", "ha", "va"),
+    [
+        ("lower center", (0.5, 0.0), (0, 4), "center", "bottom"),
+        ("upper center", (0.5, 1.0), (0, -4), "center", "top"),
+        ("center left", (0.0, 0.5), (4, 0), "left", "center"),
+        ("center right", (1.0, 0.5), (-4, 0), "right", "center"),
+    ],
+)
+def test_shaded_region_text_at_the_middle_of_a_side(anchor, point, inside, ha, va):
+    fig, ax = plt.subplots()
+    shaded_region(ax, x=(0, 2), y=(0, 4), text="band", anchor=anchor)
+    note = ax.texts[0]
+    assert note.xy == point  # a fraction of the rectangle: matplotlib places it
+    assert note.xycoords is ax.patches[0]
+    assert note.xyann == inside  # 4 points inside the side
+    assert (note.get_ha(), note.get_va()) == (ha, va)
+    plt.close(fig)
+
+
+def test_shaded_region_text_at_fractions_of_the_rectangle():
+    fig, ax = plt.subplots()
+    ax.set_xlim(0, 10)
+    ax.set_ylim(0, 10)
+    shaded_region(ax, x=(2, 6), y=(0, 8), text="at", anchor=(0.25, 0.75))
+    shaded_region(ax, x=(2, 6), y=(0, 8), text="left", anchor=[0.0, 0.5], text_style={"ha": "left"})
+    at, left = ax.texts
+    assert at.xy == (0.25, 0.75)
+    assert at.xycoords is ax.patches[0]
+    assert (at.get_ha(), at.get_va()) == ("center", "center")
+    assert left.get_ha() == "left"  # the caller's alignment over the centring
+    fig.canvas.draw()
+    drawn = at.get_window_extent()
+    expected = ax.transData.transform((3.0, 6.0))  # a quarter across, three quarters up
+    assert np.allclose([np.mean(drawn.intervalx), np.mean(drawn.intervaly)], expected, atol=1.0)
+    plt.close(fig)
+
+
+def test_the_text_of_an_open_band_sits_in_the_middle_of_what_is_visible_of_it():
+    fig, ax = plt.subplots()
+    ax.scatter([1.0, 9.0], [1.0, 9.0])
+    shaded_region(ax, x=(None, 4.0), y=(None, None), text="low", anchor="lower center")
+    shaded_region(ax, x=(4.0, None), y=(None, None), text="high", anchor=(0.5, 0.9))
+    low, high = ax.texts
+    for xlim in ((0, 10), (2, 20)):
+        ax.set_xlim(xlim)
+        ax.set_ylim(0, 10)
+        fig.canvas.draw()
+        low_at = ax.transData.inverted().transform(
+            (np.mean(low.get_window_extent().intervalx), low.get_window_extent().y0)
+        )
+        high_box = high.get_window_extent()
+        high_at = ax.transData.inverted().transform(
+            (np.mean(high_box.intervalx), np.mean(high_box.intervaly))
+        )
+        # halfway between the view's edge and the cut-off, wherever the limits are
+        assert low_at[0] == pytest.approx((xlim[0] + 4.0) / 2, abs=0.05)
+        assert high_at == pytest.approx(((4.0 + xlim[1]) / 2, 9.0), abs=0.05)
+    assert ax.dataLim.intervalx.tolist() == [1.0, 9.0]  # the bands are not in the data limits
+    plt.close(fig)
+
+
+def test_panel_letter_is_bold_at_the_upper_left_of_the_axes_unless_told_otherwise():
+    fig, ax = plt.subplots()
+    assert panel_letter(ax, letter="a") is ax
+    panel_letter(ax, None, letter="B", x=-0.1, y=1.05, fontsize=12, va="bottom", color="red")
+    usual, moved = ax.texts
+    assert (usual.get_text(), usual.get_position()) == ("a", (0.02, 0.98))
+    assert usual.get_transform() == ax.transAxes  # fractions of the Axes, passed on as given
+    assert (usual.get_fontsize(), usual.get_fontweight()) == (24, "bold")
+    assert (usual.get_ha(), usual.get_va()) == ("left", "top")
+    assert moved.get_position() == (-0.1, 1.05)  # outside the Axes' upper left corner
+    assert (moved.get_fontsize(), moved.get_va(), moved.get_color()) == (12, "bottom", "red")
+    ax.set_xlim(0, 100)  # the letter stays with the Axes, not with the data
+    fig.canvas.draw()
+    corner = ax.transAxes.transform((0.02, 0.98))
+    box = usual.get_window_extent()
+    assert np.allclose((box.x0, box.y1), corner, atol=3.0)
+    plt.close(fig)

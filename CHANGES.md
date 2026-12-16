@@ -29,6 +29,60 @@ calls themselves
 and draw what they drew before. A consumer that calls only those, with none of the options
 an entry lists as removed, changes nothing, except for the default order (last entry).
 
+## 2026-12-16
+
+Additions made the same day (not listed, as above): a legend row under the panels
+(`legend_at="below"`, `footroom=`), the rows a cell's helpers computed
+(`fig.rows_by_name`), a beeswarm without a category and with the outline's width, range
+bars for one year, a letter on every panel, a draw-order key in every map layer's style,
+further painter calls on a map panel, and more anchors for a shaded region's text.
+
+### `disputed_boundary_painter` is `outline_painter`
+
+Removed: `painters.maps.disputed_boundary_painter` (an ImportError). The painter that drew
+the disputed lines now draws every outline layer of a map under one name, and its own
+defaults are a solid black line. `DISPUTED_OUTLINE` holds the arguments of the dashed grey
+line:
+
+```python
+from idd_figures.lib.painters.maps import DISPUTED_OUTLINE, outline_painter
+
+outline_painter(ax, clip_to_extent(disputed_gdf, extent), **DISPUTED_OUTLINE)
+```
+
+A caller that used the old painter to draw another layer over the fill (admin 1 lines at
+level 2.5) needs no painter call for it now: `admin1_style={"zorder": 2.5}` on `map_cell`,
+`map_panel` or `map_facet` moves the `admin1_gdf` layer there. `map_cell`, `map_panel` and
+`map_facet` draw what they drew (compared pixel for pixel).
+
+### `BEESWARM_DOTS` reads the outline's width from the rows
+
+`BEESWARM_DOTS["linewidths"]` was the number 2.0 and is now the column name
+`"swarm_linewidth"`, which `beeswarm_positions` returns (2.0 unless its `linewidth=` says
+otherwise). A cell that paints `on_axes(beeswarm_positions, ...)` with `**BEESWARM_DOTS`
+draws what it drew. Two cases change:
+
+- Rows that this `beeswarm_positions` did not make (kept from an earlier run, or built by
+  hand) have no such column, and the painter raises a KeyError. Place them again, or add
+  the column.
+- A caller that replaced `linewidths` in a copy of `BEESWARM_DOTS` to draw a thinner
+  outline gets the outline it asked for, as before, on dots that were still placed for a
+  width of 2.0. The width is now the placement's argument, and the dots follow it:
+
+```python
+paint(
+    scatter_panel,
+    on_axes(beeswarm_positions, rows, category="group", value="value", linewidth=0.5),
+    **{**BEESWARM_DOTS, "edgecolors": "black"},
+)
+```
+
+### `beeswarm_c.build()` without a compiler raises a RuntimeError
+
+It raised the FileNotFoundError of the missing `gcc`. It now checks first
+(`beeswarm_c.compiler()`), runs nothing and raises a RuntimeError that says there is no
+compiler.
+
 ## 2026-12-10, second commit (2d4ac94)
 
 Arithmetic is math (ruling of 2026-12-10, after f677a19). A painter's code now holds no

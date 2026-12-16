@@ -83,13 +83,86 @@ def test_positions_keep_the_rows_and_add_the_dot_columns():
     placed = beeswarm_positions(ax, _DF, **_KW)
     assert plt.get_fignums() == before  # the helper makes no figure
     assert not ax.collections  # and draws nothing
-    assert list(placed.columns) == [*_DF.columns, "swarm_x", "swarm_y", "swarm_size"]
+    added = ["swarm_x", "swarm_y", "swarm_size", "swarm_move", "swarm_linewidth"]
+    assert list(placed.columns) == [*_DF.columns, *added]
     assert placed[list(_DF.columns)].equals(_DF)
-    assert np.isfinite(placed[["swarm_x", "swarm_y", "swarm_size"]].to_numpy()).all()
-    # value-exact layout: the value coordinates are the data's
+    assert np.isfinite(placed[added].to_numpy()).all()
+    # value-exact layout: the value coordinates are the data's, and no dot has moved
     assert placed["swarm_y"].tolist() == pytest.approx(_DF["value"].tolist())
+    assert (placed["swarm_move"] == 0).all()
     assert (placed["swarm_size"] == placed["swarm_size"].iloc[0]).all()
     assert placed["swarm_size"].dtype == "float64"
+    assert (placed["swarm_linewidth"] == SCATTER_LW).all()
+    plt.close(fig)
+
+
+@pytest.mark.filterwarnings("ignore:no valid layout")  # the size is forced; the move is the point
+def test_the_move_is_the_distance_from_the_value_along_the_value_axis():
+    """With a ``phi`` the engine may move a dot along the value axis: ``swarm_move`` is
+    how far, whichever axis the values are on."""
+    crowded = pd.DataFrame({"value": np.repeat([0.0, 0.01, 0.02], 12), "group": "a"})
+    for orient, along in (("v", "swarm_y"), ("h", "swarm_x")):
+        fig, ax = plt.subplots(figsize=(4, 4))
+        ax.set(
+            **beeswarm_limits(
+                crowded, category="group", value="value", orient=orient, value_lim=(-1, 1)
+            )
+        )
+        placed = beeswarm_positions(
+            ax,
+            crowded,
+            category="group",
+            value="value",
+            orient=orient,
+            margin=0.1,
+            phi=0.01,
+            s_min=150,
+            max_iterations=2,
+        )
+        moved = (placed[along] - crowded["value"]).abs()
+        assert placed["swarm_move"].tolist() == pytest.approx(moved.tolist())
+        assert (placed["swarm_move"] >= 0).all()
+        assert placed["swarm_move"].max() > 0  # some dot left its value
+        plt.close(fig)
+
+
+def test_the_placement_allows_for_the_stroke_the_dots_are_drawn_with():
+    """A thinner stroke is a smaller dot: at one fill size the dots sit closer together,
+    and the rows carry the width for the painter."""
+    spread = {}
+    for linewidth in (SCATTER_LW, 0.5, 0.0):
+        fig, ax = _axes_with_limits()
+        placed = beeswarm_positions(
+            ax, _DF, category="group", value="value", linewidth=linewidth, s_min=60, s_max=60
+        )
+        assert placed["swarm_size"].iloc[0] == pytest.approx(60.0)
+        assert (placed["swarm_linewidth"] == linewidth).all()
+        slots = placed["group"].map({"a": 0, "b": 1, "c": 2})
+        spread[linewidth] = (placed["swarm_x"] - slots).abs().max()
+        plt.close(fig)
+    assert spread[0.0] < spread[0.5] < spread[SCATTER_LW]
+    fig, ax = _axes_with_limits()
+    with pytest.raises(ValueError, match="linewidth"):
+        beeswarm_positions(ax, _DF, linewidth=-1, **_KW)
+    plt.close(fig)
+
+
+def test_without_a_category_the_rows_are_one_swarm():
+    one = _DF.assign(same="all")
+    limits = beeswarm_limits(_DF, value="value")
+    assert limits == beeswarm_limits(one, category="same", value="value")
+    assert limits["xlim"] == pytest.approx((-1.0, 1.0))  # one line at 0
+    assert beeswarm_margins(_DF)["centres"] == [0.0]
+    fig, (plain, named) = plt.subplots(1, 2, figsize=(10, 4))
+    for ax in (plain, named):
+        ax.set(**limits)
+    alone = beeswarm_positions(plain, _DF, value="value", **_FAST)
+    with_column = beeswarm_positions(named, one, category="same", value="value", **_FAST)
+    assert np.allclose(alone["swarm_x"], with_column["swarm_x"])
+    assert alone["swarm_size"].iloc[0] == pytest.approx(with_column["swarm_size"].iloc[0])
+    assert list(alone.columns)[: len(_DF.columns)] == list(_DF.columns)  # no column added for it
+    with pytest.raises(ValueError, match="category_order"):
+        beeswarm_positions(plain, _DF, value="value", category_order=["a"], **_FAST)
     plt.close(fig)
 
 
@@ -173,8 +246,8 @@ def test_margins_list_each_categorys_line_and_its_margin_lines():
 # --- a beeswarm: the positions drawn by scatter_panel ---------------------------------
 
 
-def test_the_dot_options_are_the_engines_stroke():
-    assert BEESWARM_DOTS["linewidths"] == SCATTER_LW
+def test_the_dot_options_name_the_columns_the_placement_adds():
+    assert BEESWARM_DOTS["linewidths"] == "swarm_linewidth"
     assert (BEESWARM_DOTS["x"], BEESWARM_DOTS["y"], BEESWARM_DOTS["size"]) == (
         "swarm_x",
         "swarm_y",
@@ -214,6 +287,35 @@ def test_a_cell_with_the_limits_holds_a_beeswarm():
     assert tuple(swarm.collections[0].get_facecolor()[0]) == to_rgba(_PALETTE["u"])
     assert swarm.collections[0].get_linewidths().tolist() == [SCATTER_LW]
     assert len(swarm.collections[0].get_sizes()) == 1  # one size, drawn as one marker
+    # the figure keeps the dots as they were placed, by the cell's name
+    (placed,) = fig.rows_by_name["swarm"]
+    assert sorted(placed["swarm_x"]) == pytest.approx(sorted(points[:, 0]))
+    assert (placed["swarm_move"] == 0).all()
+    plt.close(fig)
+
+
+def test_a_thin_outline_is_placed_for_and_drawn():
+    content = paint(
+        scatter_panel,
+        on_axes(beeswarm_positions, _DF, linewidth=0.5, **_KW),
+        color="C0",
+        **{**BEESWARM_DOTS, "edgecolors": "black"},
+    )
+    spec = grid(
+        (1, 1),
+        [
+            cell(
+                (0, 0),
+                content,
+                name="swarm",
+                **beeswarm_limits(_DF, category="group", value="value"),
+            )
+        ],
+    )
+    fig = panel_grid(spec, figsize=(6, 4))
+    dots = fig.axes_by_name["swarm"].collections[0]
+    assert dots.get_linewidths().tolist() == [0.5]
+    assert tuple(dots.get_edgecolor()[0]) == to_rgba("black")
     plt.close(fig)
 
 

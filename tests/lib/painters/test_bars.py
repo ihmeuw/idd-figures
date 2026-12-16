@@ -215,6 +215,90 @@ def test_a_caller_sorts_by_region_then_size_and_color_by_colours_each_region():
     plt.close(fig)
 
 
+def _diamonds(ax):
+    """The diamonds' collections: the scatters drawn at the diamond's default size."""
+    return [c for c in ax.collections if isinstance(c, PathCollection) and c.get_sizes()[0] == 28]
+
+
+@pytest.mark.parametrize("years", ["treated", ("treated",), ["treated"]])
+def test_one_value_for_years_draws_one_bar_per_group_on_its_position(years):
+    fig, ax = plt.subplots()
+    _range_bars(ax, _STATS, group_col="gid", years=years, pair_col="arm", values_df=_VALUES)
+    assert _ranges(ax) == [(2.0, 5.0), (3.0, 9.0)]  # the treated bar of each group
+    assert [line.get_xdata()[0] for line in ax.lines] == pytest.approx([0.0, 1.0])
+    assert [line.get_color() for line in ax.lines] == ["C0", "C0"]  # drawn as a pair's second
+    ticks = [c.get_segments()[0].tolist() for c in ax.collections if isinstance(c, LineCollection)]
+    assert [(t[0][0], t[1][0]) for t in ticks] == pytest.approx([(-0.19, 0.19), (0.81, 1.19)])
+    dots = [c for c in ax.collections if isinstance(c, PathCollection) and c.get_sizes()[0] == 3]
+    assert [len(c.get_offsets()) for c in dots] == [2, 1]  # the treated units only
+    plt.close(fig)
+    with pytest.raises(ValueError, match="one value or a pair"):
+        range_bars_panel(ax, range_bar_positions(_STATS, **_KW), years=(1, 2, 3), pair_col="arm")
+
+
+def test_the_diamond_marks_the_column_it_is_given_or_nothing():
+    placed = range_bar_positions(_STATS, **_KW)
+    fig, (median, mean, none) = plt.subplots(1, 3)
+    range_bars_panel(median, placed, years=_KW["years"], pair_col="arm")
+    range_bars_panel(mean, placed, years=_KW["years"], pair_col="arm", diamond_col="mean")
+    bare = placed.drop(columns="med")  # no diamond: the frame needs no column for one
+    range_bars_panel(none, bare, years=_KW["years"], pair_col="arm", diamond_col=None)
+    assert [c.get_offsets()[0][1] for c in _diamonds(median)] == _STATS["med"].tolist()
+    assert [c.get_offsets()[0][1] for c in _diamonds(mean)] == _STATS["mean"].tolist()
+    assert not _diamonds(none)
+    assert len(none.lines) == 4  # the bars are drawn all the same
+    plt.close(fig)
+
+
+def test_each_mark_sits_at_the_level_it_is_given():
+    placed = range_bar_positions(_STATS, **_KW)
+    dots = range_dot_positions(_VALUES, **_KW)
+    draw = {"years": _KW["years"], "pair_col": "arm", "group_col": "gid", "values_df": dots}
+
+    def levels(ax):
+        units = [
+            c for c in ax.collections if isinstance(c, PathCollection) and c.get_sizes()[0] == 3
+        ]
+        ticks = [c for c in ax.collections if isinstance(c, LineCollection)]
+        return (
+            {c.get_zorder() for c in units},
+            {line.get_zorder() for line in ax.lines},
+            {c.get_zorder() for c in ticks},
+            {c.get_zorder() for c in _diamonds(ax)},
+        )
+
+    fig, (usual, raised) = plt.subplots(1, 2)
+    range_bars_panel(usual, placed, **draw)
+    assert levels(usual) == ({1}, {2}, {3}, {4})  # dots, range, mean tick, diamond
+    range_bars_panel(
+        raised,
+        placed,
+        dot_zorder=5,
+        zorder=2.5,
+        mean_zorder=3.5,
+        diamond_zorder=4.5,
+        dot_color="black",
+        dot_alpha=1.0,
+        **draw,
+    )
+    assert levels(raised) == ({5}, {2.5}, {3.5}, {4.5})
+    units = [
+        c for c in raised.collections if isinstance(c, PathCollection) and c.get_sizes()[0] == 3
+    ]
+    assert {tuple(c.get_facecolor()[0]) for c in units} == {(0.0, 0.0, 0.0, 1.0)}  # one colour
+    plt.close(fig)
+
+
+def test_plot_range_bars_takes_one_year_and_the_painters_options():
+    ax = plot_range_bars(
+        _STATS, group_col="gid", years="treated", pair_col="arm", diamond_col=None, zorder=6
+    )
+    assert [line.get_xdata()[0] for line in ax.lines] == pytest.approx([0.0, 1.0])
+    assert {line.get_zorder() for line in ax.lines} == {6}
+    assert not _diamonds(ax)
+    plt.close(ax.figure)
+
+
 def test_the_range_bars_painter_names_no_tick_and_labels_no_axis():
     fig, ax = plt.subplots()
     _range_bars(ax, _STATS, **_KW)

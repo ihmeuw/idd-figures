@@ -31,22 +31,24 @@ from matplotlib.markers import MarkerStyle
 from idd_figures.beeswarm_core import Gravity, find_optimal_size, layout  # noqa: F401
 from idd_figures.beeswarm_shapes import CIRCLE, PolygonShape, _dedupe_closed, offset_polygon
 
-SCATTER_LW = 2.0  # linewidth (points) of the drawn dots; the stroke straddles
-# the marker path, so the VISUAL diameter is sqrt(s) + SCATTER_LW points. The
-# layout must use that (2026-08-31 fix: gap_fraction=0.1 dots drew touching).
+SCATTER_LW = 2.0  # default linewidth (points) of the drawn dots; the stroke
+# straddles the marker path, so the VISUAL diameter is sqrt(s) + linewidth points.
+# The layout must use the width the dots are drawn with (2026-08-31 fix:
+# gap_fraction=0.1 dots drew touching), so every function below takes it as
+# ``linewidth`` (2026-12-16: it was this constant whatever was drawn).
 
 
-def visual_diameter_px(s, dpi, gap_fraction=0.0):
+def visual_diameter_px(s, dpi, gap_fraction=0.0, linewidth=SCATTER_LW):
     """Collision diameter, in pixels, of a scatter dot of size ``s`` (points^2)
-    drawn with the SCATTER_LW stroke, times ``1 + gap_fraction``."""
-    return (np.sqrt(s) + SCATTER_LW) * dpi / 72.0 * (1.0 + gap_fraction)
+    drawn with a stroke ``linewidth`` points wide, times ``1 + gap_fraction``."""
+    return (np.sqrt(s) + linewidth) * dpi / 72.0 * (1.0 + gap_fraction)
 
 
-def marker_size_from_diameter_px(d_px, dpi, gap_fraction=0.0):
+def marker_size_from_diameter_px(d_px, dpi, gap_fraction=0.0, linewidth=SCATTER_LW):
     """Inverse of ``visual_diameter_px``: the scatter ``s`` whose stroked dot has
     collision diameter ``d_px``. Diameters smaller than the stroke alone map
     to ``s = 0``."""
-    root = d_px / (1.0 + gap_fraction) * 72.0 / dpi - SCATTER_LW
+    root = d_px / (1.0 + gap_fraction) * 72.0 / dpi - linewidth
     return float(max(root, 0.0) ** 2)
 
 
@@ -71,7 +73,9 @@ def marker_vertices_px(marker, s, dpi, linewidth=SCATTER_LW):
     return offset_polygon(V, linewidth / 2.0 * dpi / 72.0) if linewidth else V
 
 
-def marker_shape(marker, s, dpi, gap_fraction=0.0, mode="hull", orient="v"):
+def marker_shape(
+    marker, s, dpi, gap_fraction=0.0, mode="hull", orient="v", linewidth=SCATTER_LW
+):
     """Collision shape of scatter marker ``marker`` at size ``s``, in the core's
     D units: D is the stroked CIRCLE's collision diameter at this ``s``
     (``visual_diameter_px``), so 'o' is exactly the unit disk and every other
@@ -80,13 +84,14 @@ def marker_shape(marker, s, dpi, gap_fraction=0.0, mode="hull", orient="v"):
     non-convex marks ('*', 'P', 'X'); convex marks are one piece regardless.
     The core's first coordinate is the CATEGORY axis: for ``orient="h"`` the
     outline is transposed from plot (x, y) into (category, value).
+    ``linewidth`` is the width, in points, of the stroke the marks are drawn with.
     """
     if marker == "o":
         return CIRCLE
-    V = marker_vertices_px(marker, s, dpi) * (1.0 + gap_fraction)
+    V = marker_vertices_px(marker, s, dpi, linewidth) * (1.0 + gap_fraction)
     if orient == "h":
         V = V[:, ::-1]
-    return PolygonShape(V / visual_diameter_px(s, dpi, gap_fraction), mode=mode)
+    return PolygonShape(V / visual_diameter_px(s, dpi, gap_fraction, linewidth), mode=mode)
 
 
 def _px_per_unit(ax, orient):
@@ -138,6 +143,7 @@ def position_all_points(
     shape_mode="hull",
     backend="auto",
     gravity=None,
+    linewidth=SCATTER_LW,
 ):
     """Lay out one dot size: returns (result df, max |offset| + radius), or
     (None, None) if some point has no valid position at this ``s``.
@@ -154,7 +160,7 @@ def position_all_points(
     x = np.asarray(x, dtype=float)
     y = np.asarray(y, dtype=float)
     ux, uy = _px_per_unit(ax, orient)
-    d_px = visual_diameter_px(s, fig.dpi, gap_fraction)
+    d_px = visual_diameter_px(s, fig.dpi, gap_fraction, linewidth)
     out = layout(
         x,
         y,
@@ -167,7 +173,7 @@ def position_all_points(
         phi=phi,
         val_frame=_value_frame(ax, orient),
         gap_fraction=gap_fraction,
-        shape=marker_shape(marker, s, fig.dpi, gap_fraction, shape_mode, orient),
+        shape=marker_shape(marker, s, fig.dpi, gap_fraction, shape_mode, orient, linewidth),
     backend=backend,
     gravity=gravity,
     )
@@ -203,22 +209,28 @@ def find_optimal_s(
     shape_mode="hull",
     backend="auto",
     gravity=None,
+    linewidth=SCATTER_LW,
 ):
     """Largest ``s`` whose max |offset| + radius fits in ``margin``.
 
+    ``linewidth`` is the width, in points, of the stroke the dots will be drawn
+    with: a dot's collision diameter is its fill's plus that width.
+
     The search runs in the core over the collision diameter in pixels between
     the diameters of ``s_min`` and ``s_max``; the result is converted back to
-    ``s``. Returns (best_s, result df, max_extent, history); ``result df`` is
-    None if no size in range was valid (the core warns). History entries
-    carry both ``d_test`` (pixels) and ``s_test``.
+    ``s``. Returns (best_s, result df, max_extent, history). When no size in
+    range fits, the core warns and the result is the layout at ``s_min``, which
+    then reaches past ``margin``; ``result df`` is None only when the layout
+    itself cannot be made. History entries carry both ``d_test`` (pixels) and
+    ``s_test``.
     """
     x = np.asarray(x, dtype=float)
     y = np.asarray(y, dtype=float)
     ux, uy = _px_per_unit(ax, orient)
 
     def shape_at(d_px):  # the stroke is not proportional to s: rebuild per size
-        s_d = marker_size_from_diameter_px(d_px, fig.dpi, gap_fraction)
-        return marker_shape(marker, s_d, fig.dpi, gap_fraction, shape_mode, orient)
+        s_d = marker_size_from_diameter_px(d_px, fig.dpi, gap_fraction, linewidth)
+        return marker_shape(marker, s_d, fig.dpi, gap_fraction, shape_mode, orient, linewidth)
 
     best_d, final, history = find_optimal_size(
         x,
@@ -226,8 +238,8 @@ def find_optimal_s(
         margin,
         1.0 / ux,
         1.0 / uy,
-        visual_diameter_px(s_min, fig.dpi, gap_fraction),
-        visual_diameter_px(s_max, fig.dpi, gap_fraction),
+        visual_diameter_px(s_min, fig.dpi, gap_fraction, linewidth),
+        visual_diameter_px(s_max, fig.dpi, gap_fraction, linewidth),
         gap_fraction=gap_fraction,
         tol=tol,
         N_seq=N_seq,
@@ -245,8 +257,8 @@ def find_optimal_s(
     gravity=gravity,
     )
     for h in history:
-        h["s_test"] = marker_size_from_diameter_px(h["d_test"], fig.dpi, gap_fraction)
-    best_s = marker_size_from_diameter_px(best_d, fig.dpi, gap_fraction)
+        h["s_test"] = marker_size_from_diameter_px(h["d_test"], fig.dpi, gap_fraction, linewidth)
+    best_s = marker_size_from_diameter_px(best_d, fig.dpi, gap_fraction, linewidth)
     if final is None:
         return best_s, None, None, history
     cat_new, val_new, extent = final
@@ -288,6 +300,7 @@ def idd_beeswarm(
     shape_mode="hull",
     backend="auto",
     gravity=None,
+    linewidth=SCATTER_LW,
 ):
     """Auto-sized beeswarm of ``y_var`` per ``x_var`` category.
 
@@ -319,6 +332,8 @@ def idd_beeswarm(
     actual outline (swarm method only, no phi). ``shape_mode`` "hull" packs a
     non-convex marker ('*', 'P', 'X') by its convex hull; "decompose" packs
     it exactly. See ``marker_shape``.
+    ``linewidth``: the width, in points, of the dots' stroke; the dots are placed
+    for it and drawn with it.
 
     The picture is made of the library's pieces, with this function as their
     caller on an Axes it owns: the limits (``lib.helpers.beeswarm.beeswarm_limits``),
@@ -391,6 +406,7 @@ def idd_beeswarm(
         shape_mode=shape_mode,
         backend=backend,
         gravity=gravity,
+        linewidth=linewidth,
     )
     along = "v" if orient == "v" else "h"  # the lines cross the category axis
     if draw_margin:
