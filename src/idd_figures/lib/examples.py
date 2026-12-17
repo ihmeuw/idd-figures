@@ -11,14 +11,17 @@ cross-repo palette reconciliation is a separate task.
 from __future__ import annotations
 
 import numpy as np
+import pandas as pd
 from matplotlib.lines import Line2D
 
 from idd_figures.lib import example_data as ed
 from idd_figures.lib.frames import panel_slice
 from idd_figures.lib.helpers.bars import range_bar_positions, range_dot_positions
+from idd_figures.lib.helpers.strip import strip_positions
 from idd_figures.lib.helpers.ticks import category_ticks
 from idd_figures.lib.layouts.grids import (
     axes_call,
+    banded_grid,
     cell,
     facet_grid,
     grid,
@@ -28,12 +31,13 @@ from idd_figures.lib.layouts.grids import (
     panel_grid,
 )
 from idd_figures.lib.numbers import shared_scale
-from idd_figures.lib.painters.annotations import reference_lines
+from idd_figures.lib.painters.annotations import interval_bars, reference_lines
 from idd_figures.lib.painters.bars import range_bars_panel
 from idd_figures.lib.painters.lines import lines_panel, plot_lines
 from idd_figures.lib.painters.scatter import plot_scatter, scatter_panel
 from idd_figures.lib.painters.trajectory import plot_trajectory
-from idd_figures.lib.style import distinct_colors, size_by_logpop
+from idd_figures.lib.palettes import GREY, categorical
+from idd_figures.lib.style import distinct_colors, legend_handles, size_by_logpop
 
 __all__ = [
     "FORECAST_ANCHOR",
@@ -51,6 +55,7 @@ __all__ = [
     "exemplar_nested_grid",
     "exemplar_pixel_map",
     "exemplar_range_bars_two_panel",
+    "exemplar_ranked_strip",
     "exemplar_scatter",
     "exemplar_trajectory",
     "exemplar_world_choropleth",
@@ -328,6 +333,93 @@ def exemplar_range_bars_two_panel(stats_df=None, values_df=None):
     ]
     spec = grid((2, 1), cells, height_ratios=[3, 1], hspace=0.08, margins={"bottom": 0.16})
     return panel_grid(spec, figsize=(8, 10))
+
+
+def exemplar_ranked_strip(units=None, overall=None, *, row_in=0.18, width=5.5):
+    """Ranked strip: one row per unit, ranked by a score, and one row set apart above them.
+
+    A row shows the unit's parts as dots, the span of its parts as a segment and
+    its score as a tick. The figure has no painter of its own:
+    ``interval_bars`` draws the segments and ``scatter_panel`` the dots and the
+    ticks, one call per column. The math is ``strip_positions``, run here as a
+    caller runs it: the rank, each row's position and the two ends of its span.
+    The row set apart (``overall``; None for no such row) is a second call,
+    placed past the last ranked position. The units' names are the cell's
+    ``yticks``, read from the placed rows, and the body is ``row_in`` inches
+    tall per row, so that the rows keep their height whatever their number.
+    Every colour, marker and size here is a placeholder.
+    """
+    if units is None:
+        units, overall = ed.make_strip_df()
+    parts = {"part_a": "Part A", "part_b": "Part B", "part_c": "Part C"}  # column: its label
+    columns = list(parts)
+    colors = categorical(parts.values())  # label: colour, as legend_handles takes it
+    placed = strip_positions(units, values=columns, by="score")
+    if overall is not None:
+        apart = strip_positions(overall, values=columns, start=len(placed) + 0.5)
+        placed = pd.concat([placed, apart])
+    top = float(placed["position"].iloc[-1])
+    marks = [
+        paint(
+            interval_bars,
+            placed,
+            x="score",
+            y="position",
+            xerr=("span_lo", "span_hi"),
+            color=GREY,
+            linewidth=1.0,
+        ),
+        *(
+            paint(scatter_panel, placed, x=column, y="position", color=colors[name], s_default=22)
+            for column, name in parts.items()
+        ),
+        # "|" is an unfilled marker: matplotlib warns when one is given an edge colour,
+        # and scatter_panel's default is a black edge
+        paint(
+            scatter_panel,
+            placed,
+            x="score",
+            y="position",
+            marker="|",
+            color="black",
+            edgecolors=None,
+            linewidths=1.5,
+            s_default=70,
+            zorder=3,
+        ),
+    ]
+    edged = {"markeredgecolor": "black", "markeredgewidth": 0.5}  # the dots' default edge
+    dots, dot_names = legend_handles(colors, kind="marker", styles=dict.fromkeys(colors, edged))
+    tick, tick_names = legend_handles(
+        {"Score": "black"},
+        kind="marker",
+        styles={"Score": {"marker": "|", "markeredgewidth": 1.5, "markersize": 9}},
+    )
+    body = grid(
+        (1, 1),
+        [
+            cell(
+                (0, 0),
+                marks,
+                name="strip",
+                xlim=(0, 1),
+                ylim=(-0.8, top + 0.8),
+                yticks={"ticks": list(placed["position"]), "labels": list(placed["unit"])},
+                xlabel="value",
+                grid={"axis": "x", "color": "0.9", "linewidth": 0.6},
+                axes=[
+                    axes_call("set", axisbelow=True),
+                    axes_call("tick_params", axis="y", length=0, labelsize=7),
+                ],
+            )
+        ],
+    )
+    return banded_grid(
+        body,
+        body_size=(width, row_in * (top + 1.6)),
+        legend=(dots + tick, dot_names + tick_names),
+        margins_in={"left": 0.9},
+    )
 
 
 def exemplar_nested_grid(panel_data=None, *, figsize=(12, 11)):

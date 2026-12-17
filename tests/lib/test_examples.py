@@ -1,5 +1,7 @@
 """Integration smoke tests: every exemplar builds a Figure with axes."""
 
+import warnings
+
 import matplotlib.pyplot as plt
 import numpy as np
 import pytest
@@ -21,6 +23,7 @@ from idd_figures.lib.numbers import shared_scale
         ex.exemplar_left_behind,
         ex.exemplar_trajectory,
         ex.exemplar_range_bars_two_panel,
+        ex.exemplar_ranked_strip,
         ex.exemplar_nested_grid,
     ],
 )
@@ -88,3 +91,64 @@ def test_exemplar_composition_optional():
     fig = ex.exemplar_composition()
     assert fig is not None
     plt.close(fig)
+
+
+def test_make_strip_df_gives_units_with_three_parts_a_score_and_one_row_over_them():
+    units, overall = ed.make_strip_df(n_units=9)
+    parts = ["part_a", "part_b", "part_c"]
+    assert list(units.columns) == ["unit", *parts, "score"]
+    assert len(units) == 9
+    assert units["unit"].is_unique
+    np.testing.assert_allclose(units["score"], units[parts].mean(axis=1))
+    assert units[parts].to_numpy().min() > 0
+    assert units[parts].to_numpy().max() < 1
+    assert list(overall.columns) == list(units.columns)
+    assert len(overall) == 1
+    np.testing.assert_allclose(overall[[*parts, "score"]].iloc[0], units[[*parts, "score"]].mean())
+    assert units.equals(ed.make_strip_df(n_units=9)[0])  # seeded
+
+
+def test_the_ranked_strip_exemplar_ranks_the_units_and_sets_one_row_apart():
+    units, overall = ed.make_strip_df()
+    parts = ["part_a", "part_b", "part_c"]
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")  # an unfilled marker given an edge colour warns
+        fig = ex.exemplar_ranked_strip()
+        fig.canvas.draw()
+    ax = fig.axes_by_name["strip"]
+    ranked = units.sort_values("score", kind="stable")
+    # the names: the units from the lowest score up, then the row set apart
+    assert [t.get_text() for t in ax.get_yticklabels()] == [*ranked["unit"], "all units"]
+    assert list(ax.get_yticks()) == [*range(len(units)), len(units) + 0.5]
+    # one segment per row, over the span of its parts, at its position
+    spans, *dots, ticks = ax.collections
+    segments = np.array(spans.get_segments())
+    np.testing.assert_allclose(segments[:-1, 0, 0], ranked[parts].min(axis=1))
+    np.testing.assert_allclose(segments[:-1, 1, 0], ranked[parts].max(axis=1))
+    np.testing.assert_array_equal(segments[:-1, 0, 1], np.arange(len(units)))
+    np.testing.assert_allclose(
+        segments[-1], [[overall[parts].min(axis=1)[0], 30.5], [overall[parts].max(axis=1)[0], 30.5]]
+    )
+    # a set of dots per part, then the score's ticks over them
+    assert len(dots) == len(parts)
+    for part, drawn in zip(parts, dots, strict=True):
+        np.testing.assert_allclose(drawn.get_offsets()[:-1, 0], ranked[part])
+    np.testing.assert_allclose(ticks.get_offsets()[:-1, 0], ranked["score"])
+    assert ticks.get_zorder() > max(drawn.get_zorder() for drawn in dots)
+    legend = fig.axes_by_name["legend"].get_legend()
+    assert [t.get_text() for t in legend.get_texts()] == ["Part A", "Part B", "Part C", "Score"]
+    plt.close(fig)
+
+
+def test_the_ranked_strip_exemplar_is_as_tall_as_its_rows():
+    units, _ = ed.make_strip_df(n_units=8)
+    short = ex.exemplar_ranked_strip(units, None)  # no row set apart
+    tall = ex.exemplar_ranked_strip(*ed.make_strip_df(n_units=28), row_in=0.18)
+    ax = short.axes_by_name["strip"]
+    assert len(ax.get_yticklabels()) == 8
+    assert ax.get_ylim() == (-0.8, 7.8)
+    # the last position is 7 with 8 units, and 28.5 with 28 units and the row set apart
+    grown = tall.get_size_inches()[1] - short.get_size_inches()[1]
+    assert grown == pytest.approx(0.18 * 21.5)
+    plt.close(short)
+    plt.close(tall)

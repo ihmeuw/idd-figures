@@ -22,6 +22,7 @@ __all__ = [
     "make_left_behind_df",
     "make_raster",
     "make_scatter_df",
+    "make_strip_df",
     "make_timeseries_df",
     "make_trajectory_df",
 ]
@@ -197,6 +198,28 @@ def make_composition_df(*, n=200, seed=6):
     i = rng.uniform(0.25, 0.95, n)
     hdi = (h * e * i) ** (1 / 3)
     return pd.DataFrame({"health_index": h, "education_index": e, "income_index": i, "hdi": hdi})
+
+
+def make_strip_df(*, n_units=30, seed=10):
+    """Ranked-strip data: units with three parts and a score, and one row over all of them.
+
+    Returns ``(units, overall)``. ``units`` columns: [unit, part_a, part_b,
+    part_c, score], one row per unit; the score is the mean of the unit's three
+    parts. ``overall`` is one row with the same columns: the means over the units.
+    """
+    rng = np.random.default_rng(seed)
+    parts = ["part_a", "part_b", "part_c"]
+    level = rng.uniform(0.25, 0.8, n_units)
+    units = pd.DataFrame(
+        {
+            "unit": [f"unit_{k:02d}" for k in range(n_units)],
+            **{part: np.clip(level + rng.normal(0, 0.08, n_units), 0.02, 0.98) for part in parts},
+        }
+    )
+    units["score"] = units[parts].mean(axis=1)
+    columns = [*parts, "score"]
+    overall = pd.DataFrame({"unit": ["all units"], **{c: [units[c].mean()] for c in columns}})
+    return units, overall
 
 
 def make_admin_polygons(*, nx=6, ny=4, seed=7):

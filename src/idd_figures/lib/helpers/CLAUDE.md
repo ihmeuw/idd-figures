@@ -15,9 +15,9 @@ The math a painter needs before it can draw. A helper returns values and draws n
 ## What is here
 
 One module per kind of figure, named for it (bars, areas, histogram, hexbin, heatmap,
-pies, composition, scatter, beeswarm, maps, legend), plus `order.py` (rows put in the
-order a line or a path is drawn in) and `ticks.py` (the values a cell is given to name the
-positions on an axis).
+pies, composition, scatter, beeswarm, strip, maps, legend), plus `order.py` (rows put in
+the order a line or a path is drawn in) and `ticks.py` (the values a cell is given to name
+the positions on an axis).
 
 `beeswarm.py` is the one whose positions need the Axes: the placement works in pixels, so
 the limits, the box of the Axes and the size of the Figure are final before it runs.
