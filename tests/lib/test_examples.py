@@ -5,6 +5,7 @@ import warnings
 import matplotlib.pyplot as plt
 import numpy as np
 import pytest
+from matplotlib.colors import to_rgba
 from matplotlib.figure import Figure
 
 from idd_figures.lib import example_data as ed
@@ -137,7 +138,22 @@ def test_the_ranked_strip_exemplar_ranks_the_units_and_sets_one_row_apart():
     assert ticks.get_zorder() > max(drawn.get_zorder() for drawn in dots)
     legend = fig.axes_by_name["legend"].get_legend()
     assert [t.get_text() for t in legend.get_texts()] == ["Part A", "Part B", "Part C", "Score"]
+    # each entry is made from the look its painter call was given: the mark as it is drawn
+    for entry, drawn in zip(legend.legend_handles, [*dots, ticks], strict=True):
+        assert entry.get_markersize() ** 2 == pytest.approx(drawn.get_sizes()[0])
+        assert entry.get_markeredgewidth() == pytest.approx(drawn.get_linewidths()[0])
+        np.testing.assert_allclose(
+            to_rgba(entry.get_markerfacecolor()), to_rgba(drawn.get_facecolors()[0])
+        )
     plt.close(fig)
+
+
+def test_the_forecast_legend_is_the_lines_look_with_wider_lines():
+    handles, labels = ex._forecast_legend()
+    assert labels == ex.SSP_ORDER  # the order the lines are drawn in
+    assert [handle.get_color() for handle in handles] == [ex.SSP_COLORS[s] for s in ex.SSP_ORDER]
+    assert {handle.get_linewidth() for handle in handles} == {2}  # the legend's version
+    assert {handle.get_linestyle() for handle in handles} == {"-"}
 
 
 def test_the_ranked_strip_exemplar_is_as_tall_as_its_rows():

@@ -72,6 +72,10 @@ def legend_handles(colors, *, kind="patch", styles=None):
     pair is what the grid's ``legend(...)`` cell and
     :func:`idd_figures.lib.painters.annotations.axes_legend` take; two calls of
     different ``kind`` concatenate into one legend.
+
+    The entries of a mark a painter draws can be made from the arguments of that
+    painter's call, with :func:`idd_figures.lib.helpers.legend.legend_entries`,
+    which calls this function.
     """
     from matplotlib.lines import Line2D
     from matplotlib.patches import Patch

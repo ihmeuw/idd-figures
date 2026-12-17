@@ -91,7 +91,8 @@ def pies_panel(
     wedges and takes their ``zorder``, unless the dict gives it one of its own.
     The wedges are one collection with no
     legend entries; build the legend
-    from the same colours with :func:`idd_figures.lib.style.legend_handles`.
+    from the same colours with
+    :func:`idd_figures.lib.helpers.legend.legend_entries`.
     """
     palette = colors
     if palette is None:

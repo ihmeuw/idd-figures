@@ -12,11 +12,11 @@ from __future__ import annotations
 
 import numpy as np
 import pandas as pd
-from matplotlib.lines import Line2D
 
 from idd_figures.lib import example_data as ed
 from idd_figures.lib.frames import panel_slice
 from idd_figures.lib.helpers.bars import range_bar_positions, range_dot_positions
+from idd_figures.lib.helpers.legend import join_entries, legend_entries
 from idd_figures.lib.helpers.strip import strip_positions
 from idd_figures.lib.helpers.ticks import category_ticks
 from idd_figures.lib.layouts.grids import (
@@ -37,7 +37,7 @@ from idd_figures.lib.painters.lines import lines_panel, plot_lines
 from idd_figures.lib.painters.scatter import plot_scatter, scatter_panel
 from idd_figures.lib.painters.trajectory import plot_trajectory
 from idd_figures.lib.palettes import GREY, categorical
-from idd_figures.lib.style import distinct_colors, legend_handles, size_by_logpop
+from idd_figures.lib.style import distinct_colors, size_by_logpop
 
 __all__ = [
     "FORECAST_ANCHOR",
@@ -91,8 +91,8 @@ SR_COLORS = {
 
 
 def _forecast_legend():
-    handles = [Line2D([0], [0], color=SSP_COLORS[s], lw=2, label=s) for s in SSP_ORDER]
-    return handles, [h.get_label() for h in handles]
+    """The forecast lines' legend: the look the painter is given, with 2-point lines."""
+    return legend_entries(lines_panel, FORECAST_LINES, {"lw": 2})
 
 
 def _forecast_layers(*, show_ci):
@@ -347,13 +347,29 @@ def exemplar_ranked_strip(units=None, overall=None, *, row_in=0.18, width=5.5):
     placed past the last ranked position. The units' names are the cell's
     ``yticks``, read from the placed rows, and the body is ``row_in`` inches
     tall per row, so that the rows keep their height whatever their number.
-    Every colour, marker and size here is a placeholder.
+    Each mark's look is written once, as ``scatter_panel`` takes it: the painter
+    call is given it, and so is ``legend_entries``, which makes the legend's
+    entry from it. Every colour, marker and size here is a placeholder.
     """
     if units is None:
         units, overall = ed.make_strip_df()
     parts = {"part_a": "Part A", "part_b": "Part B", "part_c": "Part C"}  # column: its label
     columns = list(parts)
-    colors = categorical(parts.values())  # label: colour, as legend_handles takes it
+    colors = categorical(parts.values())  # label: colour
+    dots = {
+        name: {"color": colors[name], "s_default": 22, "label": name} for name in parts.values()
+    }
+    # "|" is an unfilled marker: matplotlib warns when one is given an edge colour,
+    # and scatter_panel's default is a black edge
+    tick = {
+        "marker": "|",
+        "color": "black",
+        "edgecolors": None,
+        "linewidths": 1.5,
+        "s_default": 70,
+        "zorder": 3,
+        "label": "Score",
+    }
     placed = strip_positions(units, values=columns, by="score")
     if overall is not None:
         apart = strip_positions(overall, values=columns, start=len(placed) + 0.5)
@@ -370,31 +386,11 @@ def exemplar_ranked_strip(units=None, overall=None, *, row_in=0.18, width=5.5):
             linewidth=1.0,
         ),
         *(
-            paint(scatter_panel, placed, x=column, y="position", color=colors[name], s_default=22)
+            paint(scatter_panel, placed, x=column, y="position", **dots[name])
             for column, name in parts.items()
         ),
-        # "|" is an unfilled marker: matplotlib warns when one is given an edge colour,
-        # and scatter_panel's default is a black edge
-        paint(
-            scatter_panel,
-            placed,
-            x="score",
-            y="position",
-            marker="|",
-            color="black",
-            edgecolors=None,
-            linewidths=1.5,
-            s_default=70,
-            zorder=3,
-        ),
+        paint(scatter_panel, placed, x="score", y="position", **tick),
     ]
-    edged = {"markeredgecolor": "black", "markeredgewidth": 0.5}  # the dots' default edge
-    dots, dot_names = legend_handles(colors, kind="marker", styles=dict.fromkeys(colors, edged))
-    tick, tick_names = legend_handles(
-        {"Score": "black"},
-        kind="marker",
-        styles={"Score": {"marker": "|", "markeredgewidth": 1.5, "markersize": 9}},
-    )
     body = grid(
         (1, 1),
         [
@@ -417,7 +413,10 @@ def exemplar_ranked_strip(units=None, overall=None, *, row_in=0.18, width=5.5):
     return banded_grid(
         body,
         body_size=(width, row_in * (top + 1.6)),
-        legend=(dots + tick, dot_names + tick_names),
+        legend=join_entries(
+            *(legend_entries(scatter_panel, look) for look in dots.values()),
+            legend_entries(scatter_panel, tick),
+        ),
         margins_in={"left": 0.9},
     )
 
